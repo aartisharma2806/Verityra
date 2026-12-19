@@ -1,12 +1,12 @@
 # Verityra API Specification
 
-## Current state (Milestone 3)
+## Current state (Milestone 4)
 
 Base URL: `http://127.0.0.1:8010`
 
-API version: `0.3.0`
+API version: `0.4.0`
 
-The frontend calls the organization endpoints and the entity resolution endpoints. Authentication is not built yet: the API has no sign-in, sessions or role checks. All endpoints are open on localhost.
+The frontend calls the organization endpoints, the entity resolution endpoints and the relationship endpoints. Authentication is not built yet: the API has no sign-in, sessions or role checks. All endpoints are open on localhost.
 
 Interactive docs:
 
@@ -23,7 +23,7 @@ CORS: allowed origins come from `CORS_ORIGINS` (default `http://127.0.0.1:5180,h
 Liveness check. Does not touch the database.
 
 ```json
-{ "status": "ok", "service": "verityra-api", "version": "0.3.0" }
+{ "status": "ok", "service": "verityra-api", "version": "0.4.0" }
 ```
 
 ### `GET /health/ready`
@@ -371,6 +371,232 @@ Responses:
 - `409`: candidate already has a final decision, candidate already deferred, reviewer account is not active, no reviewer is available, or a concurrent change prevented saving
 - `422`: validation error or malformed UUID
 
+## Relationship Graph endpoints
+
+All paths below start with `/api/v1`. Relationship records start as `proposed`. A proposed or verified relationship must be traceable to at least one stored source record; a relationship without stored evidence cannot be verified. `shared_address` is the only undirected type; all other types are directed. Shared addresses and procurement links do not imply ownership or control.
+
+Statuses: `proposed`, `verified`, `rejected`. Types: `parent_organization`, `subsidiary`, `ownership`, `director_leadership`, `shared_address`, `procurement_supplier`, `other`. Types can be restricted with `RELATIONSHIP_ENABLED_TYPES`.
+
+### `GET /api/v1/relationships/types`
+
+List enabled relationship types.
+
+```json
+{
+  "items": [
+    {
+      "value": "shared_address",
+      "label": "Shared address",
+      "directed": false,
+      "description": "Both organizations are recorded at the same address.",
+      "caution": "A shared address is a documented link. It does not prove ownership or control."
+    }
+  ]
+}
+```
+
+All seven initial types are returned by default. Each type has `label`, `directed`, `description` and `caution` (caution is null only if a type has no warning).
+
+### `GET /api/v1/relationships/summary`
+
+Counts by status plus total evidence rows.
+
+```json
+{ "total": 10, "proposed": 7, "verified": 2, "rejected": 1, "evidence_total": 12 }
+```
+
+### `POST /api/v1/relationships`
+
+Create a proposed relationship with at least one evidence row in one transaction.
+
+Request body:
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `source_organization_id` | uuid | yes | Must exist; must differ from the target |
+| `target_organization_id` | uuid | yes | Must exist; must differ from the source |
+| `relationship_type` | string | yes | One of the enabled relationship types |
+| `description` | string | yes | 1–2000 characters after whitespace is collapsed; not blank |
+| `evidence` | array | yes | 1–20 items; each item's `source_record_id` must be unique within the request |
+
+Each evidence item:
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `source_record_id` | uuid | yes | Must exist and belong to the source or target organization |
+| `claim_supported` | string | yes | 1–500 characters, not blank |
+| `evidence_excerpt` | string | no | Up to 4000 characters; when omitted or blank, the stored excerpt on the source record is used. If neither exists, returns 422 |
+| `source_url` | string | no | http/https URL with a host, up to 1000 characters. When omitted, copied from the stored source record URL or its source document URL; never invented |
+| `retrieved_at` | timestamp | no | When omitted, copied from the stored source record or its source document; never invented |
+
+The source document ID is always copied from the source record. The client cannot set status: a new relationship is always `proposed`.
+
+Rules:
+
+- For `shared_address`, source and target are stored in canonical UUID order, so either ordering is accepted and creates the same link.
+- Duplicate `(source, target, type)` relationships return 409, including a reversed duplicate `shared_address`. Self-links return 422.
+- A disabled relationship type returns 422.
+- Missing organizations or source record return 404. Unrelated, missing, or excerpt-less source records return 422.
+- Writes a `relationship.created` audit row.
+
+Responses: `201` `RelationshipDetail`, `404`, `409`, `422`.
+
+### `GET /api/v1/relationships`
+
+List relationships, newest first by default.
+
+| Parameter | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `status` | string | | Filter: `proposed`, `verified`, `rejected` |
+| `relationship_type` | string | | Filter by type |
+| `organization_id` | uuid | | Only relationships where the organization is source or target |
+| `order` | string | `desc` | `asc` or `desc` by creation time |
+| `page`, `page_size` | integer | 1 / 20 | Page size 1–100 |
+
+Returns a page of `RelationshipSummary` items:
+
+```json
+{
+  "id": "...",
+  "source_organization": { "id": "...", "canonical_name": "...", "country": "...", "sector": "...", "status": "active", "registration_identifier": "..." },
+  "target_organization": { "id": "...", "canonical_name": "...", "country": "...", "sector": "...", "status": "active", "registration_identifier": "..." },
+  "relationship_type": "procurement_supplier",
+  "directed": true,
+  "description": "...",
+  "status": "proposed",
+  "evidence_count": 1,
+  "created_at": "...",
+  "updated_at": "..."
+}
+```
+
+### `GET /api/v1/relationships/{relationship_id}`
+
+Retrieve `RelationshipDetail`. Fields are `RelationshipSummary` plus:
+
+- `evidence` — evidence rows in chronological order, each with `id`, `relationship_id`, `source_record_id`, `source_document_id`, `source_document_title`, `source_name`, `source_type`, `external_reference`, `evidence_excerpt`, `source_url`, `retrieved_at`, `claim_supported`, `created_at`.
+- `review_history` — newest first: `id`, `relationship_id`, `reviewer_id`, `reviewer_name`, `decision`, `review_notes`, `created_at`.
+- `allowed_actions` — `["submit_for_review", "verify", "reject"]` while proposed; `[]` after verified or rejected.
+- `type_caution` — caution text for the relationship type.
+
+Responses: `200`, `404` (`Relationship not found`), `422` malformed UUID.
+
+### `GET /api/v1/organizations/{organization_id}/relationships`
+
+List relationships where the organization is source or target. Same query parameters as `GET /relationships` (`status`, `relationship_type`, `order`, `page`, `page_size`). Returns a page of `RelationshipSummary`.
+
+Responses: `200`, `404` organization or relationship not found, `422` invalid parameters.
+
+### `GET /api/v1/relationships/graph`
+
+Retrieve organization nodes and relationship edges for the interactive graph.
+
+| Parameter | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `organization_id` | uuid | | Focus organization for expansion |
+| `depth` | integer | 1 | Hops to walk from the focus organization, 1 to `RELATIONSHIP_GRAPH_MAX_DEPTH` (default max 3). Only used with `organization_id` |
+| `status` | string | | Filter edges by status: `proposed`, `verified`, `rejected` |
+| `relationship_type` | string | | Filter edges by type |
+
+Behavior:
+
+- **No focus organization:** returns all relationships matching the filters plus their endpoint organizations. Isolated organizations (no matching relationship) are excluded.
+- **With focus organization:** walks breadth-first up to `depth` hops, traversing edges in either direction regardless of relationship direction, and returns matching edges and visited nodes. The focus node is included even when it has no matching relationship. A missing organization returns `404`.
+- Edges report `directed` from the relationship type; edge lists are ordered by creation time. Node counts and edge counts are included.
+
+Response (`GraphResponse`):
+
+```json
+{
+  "nodes": [
+    { "id": "...", "canonical_name": "...", "country": "...", "sector": "...", "status": "active", "registration_identifier": "...", "address": null }
+  ],
+  "edges": [
+    {
+      "id": "...",
+      "source_organization_id": "...",
+      "target_organization_id": "...",
+      "relationship_type": "ownership",
+      "directed": true,
+      "status": "verified",
+      "description": "...",
+      "evidence_count": 1,
+      "created_at": "...",
+      "updated_at": "..."
+    }
+  ],
+  "node_count": 1,
+  "edge_count": 1,
+  "focus_organization_id": null,
+  "depth": 0,
+  "status_filter": null,
+  "type_filter": null
+}
+```
+
+Responses: `200`, `404` focus organization not found, `422` malformed UUID, depth outside the allowed range or unknown filter value.
+
+### `POST /api/v1/relationships/{relationship_id}/evidence`
+
+Attach another source-backed evidence row to a **proposed** relationship.
+
+Request body is the same evidence item shape as `POST /relationships` (`source_record_id`, `claim_supported`, optional `evidence_excerpt`, `source_url`, `retrieved_at`). Defaults and validation are identical: the excerpt, URL, retrieval time and document come only from the stored source record/document.
+
+- Returns `201` `RelationshipDetail`.
+- `404`: relationship or source record not found.
+- `409`: relationship is already verified or rejected, or the source record is already attached to this relationship.
+- `422`: source record does not belong to the source or target organization, source record has no excerpt and none was supplied, or invalid fields/URL.
+- Writes a `relationship.evidence_added` audit row.
+
+### `POST /api/v1/relationships/{relationship_id}/submit`
+
+### `POST /api/v1/relationships/{relationship_id}/verify`
+
+### `POST /api/v1/relationships/{relationship_id}/reject`
+
+Record a review action in one transaction with a row lock on the relationship.
+
+Request body (all fields optional; send `{}` for an action without notes):
+
+| Field | Type | Rules |
+| --- | --- | --- |
+| `review_notes` | string | Up to 2000 characters; whitespace collapsed; blank becomes null |
+| `reviewer_id` | uuid | Optional. Must be an existing active user (404 unknown, 409 inactive). When omitted the API uses the first active reviewer-role user, else the first active user; if none exists, 409. Authentication is not built yet. |
+
+Rules:
+
+- **submit:** records a `submit_for_review` review row and history entry. The relationship stays `proposed`.
+- **verify:** requires at least one stored evidence row (otherwise `409`); sets status to `verified`.
+- **reject:** sets status to `rejected`.
+- `verified` and `rejected` are final: any submit, verify or reject on a final relationship returns `409`.
+- Writes audit rows `relationship.submitted_for_review`, `relationship.verified` or `relationship.rejected` with the reviewer as `actor_user_id`.
+- A verified relationship cannot exist without stored evidence: creation and evidence attachment always require it, deleting evidence is not supported, and verification checks the stored evidence count in the same transaction.
+
+Responses: `200` updated `RelationshipDetail`, `404` relationship or reviewer not found, `409` final relationship, no supporting evidence for verification, inactive reviewer or no reviewer available, `422` validation error.
+
+### `GET /api/v1/relationships/{relationship_id}/reviews`
+
+Retrieve the review history for a relationship, newest first.
+
+```json
+{
+  "items": [
+    {
+      "id": "...",
+      "relationship_id": "...",
+      "reviewer_id": "...",
+      "reviewer_name": "Idris Bello",
+      "decision": "verify",
+      "review_notes": "Checked the registry extract.",
+      "created_at": "2026-12-19T14:15:00Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+Responses: `200`, `404` relationship not found, `422` malformed UUID.
+
 ## Error format
 
 Errors follow the FastAPI shape:
@@ -383,10 +609,10 @@ Common codes:
 | Code | When |
 | --- | --- |
 | `200` | Success |
-| `201` | Organization created |
-| `404` | Organization, candidate or reviewer not found |
-| `409` | Identifier conflict, candidate already decided, no reviewer, generation conflict |
-| `422` | Invalid input, query or ID |
+| `201` | Organization created, relationship created or relationship evidence added |
+| `404` | Organization, candidate, relationship, source record or reviewer not found |
+| `409` | Identifier conflict, duplicate relationship or duplicate evidence, candidate or relationship already decided, verification without evidence, relationship not proposed for adding evidence, no reviewer, generation conflict |
+| `422` | Invalid input, query or ID, self-link, disabled relationship type, invalid source record or evidence |
 | `503` | Database unavailable (`/health/ready`) |
 
 ## Planned endpoints (later milestones)
@@ -395,7 +621,6 @@ Not implemented. Planned areas:
 
 - Authentication: sign-in, sign-out, current user and session.
 - Workspace and member management.
-- Relationship graph edges with evidence.
 - Procurement notices, notice events and timeline.
 - Evidence explorer and research reports.
 - Discrepancies and reviewer decisions.

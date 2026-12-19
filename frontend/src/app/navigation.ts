@@ -123,18 +123,6 @@ export interface ModuleSpec {
 }
 
 export const MODULE_SPECS: Record<string, ModuleSpec> = {
-  '/relationships': {
-    title: 'Relationship Graph',
-    milestone: 'Milestone 5',
-    summary:
-      'An interactive graph of documented organization relationships. Confirmed and proposed links will be clearly separated, and every edge will show its evidence.',
-    capabilities: [
-      'Zoom, pan, search and filter by relationship type',
-      'Confirmed links as solid edges, proposed links as dashed edges',
-      'Evidence panel for every selected relationship',
-      'No link from name similarity without documented evidence',
-    ],
-  },
   '/procurement/notices': {
     title: 'Procurement Notices',
     milestone: 'Milestone 6',

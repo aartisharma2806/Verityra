@@ -1,8 +1,8 @@
 """Verityra API entry point.
 
-Milestone 3 exposes the health checks, the Organization Intelligence routes and
-entity match review routes. Authentication and the other domain modules are not
-built yet.
+Milestone 4 exposes the health checks, the Organization Intelligence routes,
+entity match review routes and the relationship intelligence graph routes.
+Authentication and the other domain modules are not built yet.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 
 APP_NAME = "Verityra API"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 
 def create_app() -> FastAPI:
@@ -31,7 +31,7 @@ def create_app() -> FastAPI:
         version=APP_VERSION,
         description=(
             "Evidence-backed organization intelligence API. "
-            "Milestone 3: Organization Intelligence and explainable entity resolution."
+            "Milestone 4: Organization Intelligence, explainable entity resolution and the relationship intelligence graph."
         ),
         docs_url="/api/docs",
         redoc_url=None,

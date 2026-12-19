@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import get_settings
 from app.models.entity_resolution import EntityCandidate, EntityReview, ReviewDecision, ReviewStatus
 from app.models.organization import Organization
-from app.models.user import User, WorkspaceMember, WorkspaceRole
 from app.schemas.entity import (
     CandidateAliasRead,
     CandidateDetail,
@@ -45,6 +44,7 @@ from app.services.entity_matching import (
     score_pair,
 )
 from app.services.name_normalization import normalize_name
+from app.services.reviewers import resolve_reviewer as _resolve_reviewer
 
 FINAL_STATUSES = {ReviewStatus.ACCEPTED, ReviewStatus.REJECTED}
 DECISION_TO_STATUS = {
@@ -482,42 +482,6 @@ def list_reviews(db: Session, candidate_id: uuid.UUID) -> ReviewListResponse:
         .order_by(EntityReview.created_at.desc(), EntityReview.id.desc())
     ).all()
     return ReviewListResponse(items=[_review_read(review) for review in reviews], total=len(reviews))
-
-
-def _resolve_reviewer(db: Session, reviewer_id: uuid.UUID | None) -> User:
-    """Resolve the acting reviewer.
-
-    Authentication is not built yet. An explicit reviewer_id is validated, and
-    otherwise the first seeded user with the reviewer role is used.
-    """
-    if reviewer_id is not None:
-        reviewer = db.get(User, reviewer_id)
-        if reviewer is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reviewer not found")
-        if not reviewer.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Reviewer account is not active.",
-            )
-        return reviewer
-
-    reviewer = db.scalar(
-        select(User)
-        .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
-        .where(WorkspaceMember.role == WorkspaceRole.REVIEWER, User.is_active.is_(True))
-        .order_by(User.created_at.asc(), User.id.asc())
-        .limit(1)
-    )
-    if reviewer is None:
-        reviewer = db.scalar(
-            select(User).where(User.is_active.is_(True)).order_by(User.created_at.asc(), User.id.asc()).limit(1)
-        )
-    if reviewer is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="No reviewer is available. Pass reviewer_id or create a user first.",
-        )
-    return reviewer
 
 
 def decide_candidate(

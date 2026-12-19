@@ -1,15 +1,16 @@
 # Verityra Database Schema
 
-## Current state (Milestone 3)
+## Current state (Milestone 4)
 
-PostgreSQL 17 stores the Milestone 3 schema. Alembic manages it with two migrations:
+PostgreSQL 17 stores the Milestone 4 schema (13 tables). Alembic manages it with three migrations:
 
 | Revision | File | Change |
 | --- | --- | --- |
 | `7427a960f3d2` | `backend/alembic/versions/7427a960f3d2_initial_schema.py` | Initial 8 tables |
 | `c4d4cdb02514` | `backend/alembic/versions/c4d4cdb02514_entity_resolution.py` | Adds `entity_candidates`, `entity_reviews` and the nullable column `organizations.address` |
+| `e84ef9d3c635` | `backend/alembic/versions/e84ef9d3c635_relationship_graph.py` | Adds `relationships`, `relationship_evidence` and `relationship_reviews` |
 
-The second migration only adds tables and one nullable column. It does not change or delete existing organization data.
+All three migrations only add tables or one nullable column. None changes or deletes existing organization, source, candidate or review data. The relationship migration downgrade drops only its three tables.
 
 Local connection: `postgresql+psycopg://verityra:change-me-local-only@127.0.0.1:5434/verityra` (Docker Compose service `db`, container `verityra-db`). The URL comes from `DATABASE_URL`. Tests use a separate `verityra_test` database.
 
@@ -23,7 +24,7 @@ Run migrations from `backend/`:
 ## Conventions
 
 - Primary keys are UUID unless noted. The database generates them with `gen_random_uuid()`.
-- Every table except `audit_logs` and `entity_reviews` has `created_at` and `updated_at` (`timestamptz`, default `now()`).
+- Every table except the append-only history tables `audit_logs`, `entity_reviews`, `relationship_evidence` and `relationship_reviews` has `created_at` and `updated_at` (`timestamptz`, default `now()`). Those four have `created_at` only.
 - Enum-like columns are stored as `VARCHAR` with a `CHECK` constraint (`native_enum=False`) and a server default.
 - Text fields that must hold content have a `CHECK` constraint that rejects blank values.
 - URL columns accept only `http://` or `https://` values, or `NULL`. The seed stores no URLs because demo records have no real source.
@@ -176,6 +177,80 @@ Indexes: `ix_entity_reviews_candidate_id`, `ix_entity_reviews_reviewer_id`, `ix_
 
 Rows are only inserted. The candidate's `review_status` is updated in the same transaction as the new review row.
 
+### `relationships`
+
+Documented links between two organizations. Status starts as proposed and changes only through the review workflow. Added in `e84ef9d3c635`.
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | uuid | no | generated | Primary key |
+| `source_organization_id` | uuid | no | | FK → `organizations.id`, `ON DELETE RESTRICT`, indexed |
+| `target_organization_id` | uuid | no | | FK → `organizations.id`, `ON DELETE RESTRICT`, indexed |
+| `relationship_type` | varchar(30) | no | | `parent_organization`, `subsidiary`, `ownership`, `director_leadership`, `shared_address`, `procurement_supplier`, `other`. Indexed |
+| `description` | text | no | | Documented scope of the link; must not be blank |
+| `status` | varchar(20) | no | `'proposed'` | `proposed`, `verified`, `rejected`. Indexed |
+| `created_at`, `updated_at` | timestamptz | no | `now()` | |
+
+Constraints:
+
+- `uq_relationships_source_target_type`: unique (`source_organization_id`, `target_organization_id`, `relationship_type`) — prevents duplicate relationships of the same type between the same pair
+- `ck_relationships_distinct_orgs`: `source_organization_id <> target_organization_id` — blocks self-links
+- `ck_relationships_shared_address_ordered`: shared-address rows must have `source_organization_id < target_organization_id` — one canonical order for the only undirected type
+- `ck_relationships_description_not_blank`: `btrim(description) <> ''`
+- Check constraint on `relationship_type` values
+- Check constraint on `status` values
+
+Indexes: `ix_relationships_source_organization_id`, `ix_relationships_target_organization_id`, `ix_relationships_relationship_type`, `ix_relationships_status`, `ix_relationships_status_type` on (`status`, `relationship_type`).
+
+Only `shared_address` is undirected. All other types are directed from source to target. A relationship can be proposed or verified only with at least one row in `relationship_evidence` (enforced by the service, not by a database constraint, because evidence is inserted in the same transaction).
+
+### `relationship_evidence`
+
+Append-only provenance rows supporting one relationship. Added in `e84ef9d3c635`.
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | uuid | no | generated | Primary key |
+| `relationship_id` | uuid | no | | FK → `relationships.id`, `ON DELETE RESTRICT`, indexed |
+| `source_record_id` | uuid | no | | FK → `source_records.id`, `ON DELETE RESTRICT`, indexed. Must belong to the source or target organization |
+| `source_document_id` | uuid | yes | | FK → `source_documents.id`, `ON DELETE SET NULL`, indexed. Copied from the source record |
+| `evidence_excerpt` | text | no | | Stored excerpt; copied from the record when not supplied |
+| `source_url` | varchar(1000) | yes | | http/https or null; copied from the record or document when not supplied; never invented |
+| `retrieved_at` | timestamptz | yes | | Copied from the record or document when not supplied |
+| `claim_supported` | text | no | | Plain-language claim this evidence supports |
+| `created_at` | timestamptz | no | `now()` | Indexed. Set by the service with an application timestamp for deterministic order |
+
+Constraints:
+
+- `uq_relationship_evidence_relationship_record`: unique (`relationship_id`, `source_record_id`) — a source record can be attached only once to a relationship
+- `ck_relationship_evidence_excerpt_not_blank`: `btrim(evidence_excerpt) <> ''`
+- `ck_relationship_evidence_claim_not_blank`: `btrim(claim_supported) <> ''`
+- `ck_relationship_evidence_source_url_scheme`: `source_url` is null or starts with `http://` or `https://`
+
+Indexes: `ix_relationship_evidence_relationship_id`, `ix_relationship_evidence_source_record_id`, `ix_relationship_evidence_source_document_id`, `ix_relationship_evidence_created_at`, `ix_relationship_evidence_relationship_created` on (`relationship_id`, `created_at`).
+
+### `relationship_reviews`
+
+Append-only review history for a relationship. Added in `e84ef9d3c635`.
+
+| Column | Type | Null | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | uuid | no | generated | Primary key |
+| `relationship_id` | uuid | no | | FK → `relationships.id`, `ON DELETE RESTRICT`, indexed |
+| `reviewer_id` | uuid | no | | FK → `users.id`, `ON DELETE RESTRICT`, indexed |
+| `decision` | varchar(30) | no | | `submit_for_review`, `verify`, `reject` |
+| `review_notes` | text | yes | | Optional; blank values are stored as null |
+| `created_at` | timestamptz | no | `now()` | Indexed. Set by the service with an application timestamp |
+
+Constraints:
+
+- `ck_relationship_reviews_notes_not_blank`: `review_notes IS NULL OR btrim(review_notes) <> ''`
+- Check constraint on `decision` values
+
+Indexes: `ix_relationship_reviews_relationship_id`, `ix_relationship_reviews_reviewer_id`, `ix_relationship_reviews_created_at`, `ix_relationship_reviews_relationship_created` on (`relationship_id`, `created_at`).
+
+Rows are only inserted. The relationship's `status` changes and the new review row is inserted in the same transaction as the action. `verify` and `reject` are final; a final relationship accepts no more review rows.
+
 ### `users`
 
 | Column | Type | Null | Default | Notes |
@@ -246,13 +321,16 @@ Constraints:
 
 Composite index: `ix_audit_logs_entity` on (`entity_type`, `entity_id`).
 
-Because authentication is not built yet, organization audit rows use the first demo workspace (`verityra-research`) as a temporary fallback and leave `actor_user_id` null. Entity review audit rows set `actor_user_id` to the resolved reviewer. Records written today:
+Because authentication is not built yet, organization and relationship creation/evidence audit rows use the first demo workspace (`verityra-research`) as a temporary fallback and leave `actor_user_id` null. Entity review and relationship review audit rows set `actor_user_id` to the resolved reviewer. Records written today:
 
 - `organization.created`
 - `organization.updated` — `details.changed_fields` holds `{from, to}` per changed field
 - `demo_data.seeded`
 - `entity_candidates.generated`
 - `entity_candidate.accept`, `entity_candidate.reject`, `entity_candidate.defer`
+- `relationship.created`
+- `relationship.evidence_added`
+- `relationship.submitted_for_review`, `relationship.verified`, `relationship.rejected`
 
 ## Seed data
 
@@ -265,11 +343,12 @@ Because authentication is not built yet, organization audit rows use the first d
 
 All source names end with `(demo)`, every excerpt says "Sample record for demonstration only. Not from a real source.", and all URL columns are null. Seeding does not create candidates; generate them with `POST /api/v1/entity-candidates/generate` or the **Find candidates** button on the Entity Match Review page.
 
+Seeding also does not create relationships. The local development database used for the Milestone 4 checks contains 10 demo relationships created through the real API and the Add relationship dialog: 9 cover 11 organizations (7 proposed, 1 verified ownership, 1 rejected procurement link) and 1 links the previously isolated Jarrow Marine Surveyors to Fenwick Harbour Logistics (verified during UI checks); evidence total is 12. Every description and evidence claim is explicitly marked "Demo sample". A fresh seeded database has an empty `relationships` table.
+
 ## Planned data models (later milestones)
 
 Not implemented. These areas are planned:
 
-- **Relationships:** typed links between organizations with confirmed or proposed status and evidence references for every edge.
 - **Procurement:** notices, issuing authorities, deadlines, status, source URL, last-checked time, linked organizations, award records and notice events.
 - **Discrepancies:** field, organization, two source values, detection rule, severity, status and reviewer decision with rationale.
 - **Reports:** report snapshots and findings labelled verified, candidate or unresolved, with evidence references.
@@ -279,6 +358,8 @@ Not implemented. These areas are planned:
 
 - Every stored fact keeps provenance: source name, source URL, retrieval time and excerpt.
 - Never store a fabricated source URL, excerpt or retrieval time.
+- Every proposed or verified relationship points to one or more stored source records. A relationship without supporting evidence must never be marked verified.
+- Shared-address and procurement links never imply ownership or control.
 - Reviewer decisions are append-only and keep the reviewer identity and timestamp.
 - Workspace data will be isolated by workspace identifier once authentication exists.
 - Entity review never merges or deletes organization records.

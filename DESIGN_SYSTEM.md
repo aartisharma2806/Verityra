@@ -88,6 +88,16 @@ Located in `frontend/src/components`:
 
 Feature cards for the Overview live in `frontend/src/features/overview`. The Organization Search and Organization Profile pages, their API client, hooks, pagination and state components live in `frontend/src/features/organizations`. The Entity Match Review page, its confirmation dialog, API client, labels and types live in `frontend/src/features/entity-review`; it reuses `Badge`, `Button`, `Card`, `States`, `Pagination`, overlay classes and the shared `apiRequest` helper.
 
+The Relationship Graph page, SVG canvas, organization and evidence panels, dialogs, API client, labels and types live in `frontend/src/features/relationships`. It reuses the same primitives and adds a token-styled graph:
+
+- **Nodes:** white circles with lavender borders and brand-tinted icon wells; selected nodes get an accent-tint halo and accent-strong border. Name labels sit in soft white pills below the nodes, in `ink` or `brand` when selected.
+- **Edges:** colour and dash pattern both carry meaning. Verified edges are solid `verified` green; proposed edges are dashed `pending` amber; rejected edges are dotted `discrepancy` rose. Directed edges use arrow markers in the status colour. Shared addresses are undirected and have no arrow. Selected edges are thicker and show a pill with their type label; other edges dim when a node or edge is selected. Edge-type pills appear on hover or selection so the default view stays uncluttered.
+- **Canvas:** light dotted grid on the `canvas` token; compact icon-button overlay for zoom in, zoom out and fit, with token focus styles. No decorative gradients or canvas glow.
+- **Panels:** white cards matching the organization and review panels: organization details (with Expand connections) and relationship evidence (with status badge, caution callout, evidence rows, review actions and history).
+- **Semantic colours:** proposed uses `pending`, verified uses `verified`, rejected uses `discrepancy`; the brand palette stays primary. No blue is introduced.
+- **Legend:** a compact line-and-dot legend plus explanatory notes state what each style means and warn that shared addresses and procurement links do not prove ownership or control.
+- **Layout:** the graph and evidence panel sit side by side on wide screens and stack below 1024 px; the canvas height adapts, and the fit calculation keeps all nodes and labels inside the SVG at 1440, 1280, 1024, 768 and 390 px.
+
 ### Component states
 
 - Every page shows a loading, empty or error state where data can be absent. The Overview has a skeleton, an empty state and an error state with retry. Organization Search and Organization Profile have skeletons, empty states, an error state with retry, and (for the profile) a not-found view. Entity Match Review has skeletons, empty states for no candidates and no filter matches, an error state with retry, success and info banners, a conflict banner for conflicting identifiers, and a confirmation dialog for each reviewer decision. Semantic colour use: `verified` for accepting and agreement, `pending` for pending review, `discrepancy` for conflicts and rejection, `lavender` for deferred items; the brand palette stays the primary colour.
@@ -107,5 +117,7 @@ Feature cards for the Overview live in `frontend/src/features/overview`. The Org
 - The search dialog is a combobox with listbox options, arrow-key navigation and an active-descendant.
 - Icon-only buttons have `aria-label`.
 - Decorative icons are hidden from assistive technology.
-- Status messages use `role="note"` (demo banner) and `role="alert"` (error state).
+- Status messages use `role="note"` (demo banner) and `role="alert"` (error state). Dynamic page banners in the Relationship Graph use `role="status"`.
+- Relationship Graph nodes and edges are SVG groups with `role="button"`, descriptive `aria-label` (names, type, status, evidence count), `aria-pressed` for selection, visible focus styles and Enter/Space activation for nodes. Zoom buttons and panel close buttons have `aria-label`. The legend explains line styles in text as well as colour.
+- Reduced motion: the force simulation runs instantly in ticks when `prefers-reduced-motion: reduce` is set.
 - Text contrast uses `ink` or `muted` on light surfaces, or white / lavender tints on the deep purple sidebar.

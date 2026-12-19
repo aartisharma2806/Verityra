@@ -44,6 +44,19 @@ class Settings(BaseSettings):
     identifier_conflict_penalty: float = 20.0
     match_max_block_size: int = 100
 
+    # Relationship graph. Types listed here are accepted by the API; all initial
+    # types are enabled by default. Depth limits graph expansion queries.
+    relationship_enabled_types: str = (
+        "parent_organization,subsidiary,ownership,director_leadership,"
+        "shared_address,procurement_supplier,other"
+    )
+    relationship_graph_default_depth: int = 1
+    relationship_graph_max_depth: int = 3
+
+    @property
+    def relationship_enabled_type_list(self) -> list[str]:
+        return [item.strip() for item in self.relationship_enabled_types.split(",") if item.strip()]
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

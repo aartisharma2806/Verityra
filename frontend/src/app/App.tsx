@@ -6,6 +6,7 @@ import { EntityReviewPage } from '../features/entity-review/EntityReviewPage';
 import { OrganizationProfilePage } from '../features/organizations/OrganizationProfilePage';
 import { OrganizationSearchPage } from '../features/organizations/OrganizationSearchPage';
 import { OverviewPage } from '../features/overview/OverviewPage';
+import { RelationshipGraphPage } from '../features/relationships/RelationshipGraphPage';
 import { NAV_ITEMS } from './navigation';
 import { NotFoundPage } from './NotFoundPage';
 import { PendingModulePage } from './PendingModulePage';
@@ -17,6 +18,7 @@ const IMPLEMENTED_PATHS = new Set([
   '/organizations',
   '/organizations/search',
   '/entity-review',
+  '/relationships',
 ]);
 
 const PENDING_PATHS = NAV_ITEMS.map((item) => item.href).filter(
@@ -36,6 +38,7 @@ export function App() {
               <Route path="/organizations/search" element={<OrganizationSearchPage mode="search" />} />
               <Route path="/organizations/:organizationId" element={<OrganizationProfilePage />} />
               <Route path="/entity-review" element={<EntityReviewPage />} />
+              <Route path="/relationships" element={<RelationshipGraphPage />} />
               {PENDING_PATHS.map((path) => (
                 <Route key={path} path={path} element={<PendingModulePage specKey={path} />} />
               ))}

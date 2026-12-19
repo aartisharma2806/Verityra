@@ -9,8 +9,8 @@ Verityra is built in phases. Each milestone leaves the app in a working state. D
 | 1 | Project foundation, design system, app shell, Intelligence Overview | **Done** (Overview uses demo data) |
 | 2 | Backend foundation, database schema, Organization Intelligence API, Organization Search and Profile pages | **Done** |
 | 3 | Explainable Entity Resolution: name normalization, candidate generation with blocking, match scoring and explanations, entity_candidates and entity_reviews tables, review workflow (accept, reject, defer), Entity Match Review page | **Done** (no authentication yet; scores are rule scores, not calibrated probabilities) |
-| 4 | Evidence Explorer and source ingestion | Planned |
-| 5 | Relationship Graph | Planned |
+| 4 | Relationship Intelligence Graph: relationships, relationship_evidence, relationship_reviews, configurable types, evidence requirements, relationship APIs, interactive graph page | **Done** (no authentication yet; demo relationships created through the API/UI, not seed; SVG layout for demo-scale graphs) |
+| 5 | Evidence Explorer and source ingestion | Planned |
 | 6 | Procurement Notices and Notice Timeline | Planned |
 | 7 | Discrepancy Management | Planned |
 | 8 | Research Reports | Planned |
@@ -64,12 +64,36 @@ Not in Milestone 3:
 - The profile menu still marks sign-out as planned.
 - Redis is not used by the app yet.
 
-## Milestones 4–9 (planned)
+## Milestone 4 — Relationship Intelligence Graph (done)
+
+Delivered:
+
+- **Database:** migration `e84ef9d3c635` adds `relationships`, `relationship_evidence` and `relationship_reviews`. Duplicate `(source, target, type)` links are blocked by a unique constraint, self-links by a check constraint, and undirected shared-address links are stored in canonical UUID order. Foreign keys use `ON DELETE RESTRICT` for relationship endpoints, source records, relationships and reviewers (`source_document_id` uses `SET NULL`), protecting history. Existing data is unchanged.
+- **Configurable types:** seven initial types (`parent_organization`, `subsidiary`, `ownership`, `director_leadership`, `shared_address`, `procurement_supplier`, `other`) with labels, direction, descriptions and cautions. `RELATIONSHIP_ENABLED_TYPES` restricts the accepted types. Shared addresses and procurement links never imply ownership or control.
+- **Evidence requirements:** every new proposed relationship requires at least one stored source record belonging to the source or target organization. Evidence stores source record, document when available, excerpt, optional URL, retrieval timestamp and the claim supported. Excerpts, URLs and retrieval times default from stored records and are never fabricated. Evidence can be added while proposed; duplicates return 409. Verification without stored evidence returns 409.
+- **Review workflow:** proposed relationships can be submitted for review (history/audit only; stays proposed), verified or rejected. Verified and rejected are final and return 409 on further actions. Actions run in one transaction with a row lock and write review history and audit rows (`relationship.created`, `relationship.evidence_added`, `relationship.submitted_for_review`, `relationship.verified`, `relationship.rejected`). Reviewer resolution is shared with entity reviews; authentication is still not built.
+- **API:** under `/api/v1/relationships`: types, summary, create, list, detail, graph, add evidence, submit, verify, reject and review history; plus `/api/v1/organizations/{organization_id}/relationships`. Filters, pagination, validation and 404/409/422 handling are included. Backend version is 0.4.0.
+- **Graph data:** overview returns all matching edges and their endpoint organizations; a focus `organization_id` performs a breadth-first walk up to `depth` hops (default 1, max 3), includes the focus node even when isolated, and supports status/type filters.
+- **Frontend Relationship Graph page** (`/relationships`): token-styled SVG graph rendered with a custom component and `d3-force` (the only graph dependency added). Interactive nodes and directed/undirected edges with distinct verified (solid green), proposed (dashed amber) and rejected (dotted rose) styles; zoom, pan, node drag, fit and reset; organization search to add nodes; relationship type and status filters synced to the URL; expansion from the selected organization; organization details panel; relationship evidence panel; Add relationship, Add evidence and review decision dialogs; review history; empty, loading and error states.
+- **Tests and QA:** 16 new backend tests in `tests/test_relationships.py`; full suite 79 passed. Typecheck and production build passed; live API and browser checks covered interactions, responsive layouts at 1440/1280/1024/768/390, entity review and organization page regressions, and console errors (none).
+- **Docs:** all project documentation updated for Milestone 4.
+
+Not in Milestone 4:
+
+- No authentication or roles. Review actions are recorded under the seeded reviewer account (Idris Bello in demo data) or an explicit validated `reviewer_id` supplied to the API.
+- Seed data does not include relationships. The local development database has demo relationships created through the API and UI checks; a fresh seed starts with an empty graph.
+- No relationship edit or delete workflow; final review decisions cannot be changed and there is no admin override.
+- No audit log viewer UI yet.
+- No large-graph optimisation: the graph endpoint returns all matching edges, and the SVG force layout is intended for demo-scale graphs.
+- No evidence provenance from image/PDF parsing beyond stored source records; evidence URLs appear as text, not fetched or verified live.
+- No frontend automated tests. The mobile 390 px graph is readable via zoom/pan controls, but fitting all demo nodes on a 308 px canvas makes labels very small.
+- No shared-address relationship exists in the local demo data (the undirected rendering is covered by automated tests and type metadata, not by a browser screenshot).
+
+## Milestones 5–9 (planned)
 
 The planned scope for each module is shown on its preview page in the app and defined in `frontend/src/app/navigation.ts` (`MODULE_SPECS`):
 
-- **Milestone 4:** Evidence Explorer and source ingestion: source documents, excerpts, retrieval times and linked claims.
-- **Milestone 5:** Relationship Graph with evidence for every edge; no edge from name similarity alone.
+- **Milestone 5:** Evidence Explorer and source ingestion: source documents, excerpts, retrieval times and linked claims.
 - **Milestone 6:** Procurement Notices and Notice Timeline from recorded events, with "no record found" markers for missing stages.
 - **Milestone 7:** Discrepancy Management with side-by-side source values and resolution rationale.
 - **Milestone 8:** Research Reports with verified, candidate and unresolved labels and source references.
@@ -80,5 +104,7 @@ The planned scope for each module is shown on its preview page in the app and de
 - Every factual field keeps its source name, URL, retrieval time and excerpt.
 - Never create a source URL or excerpt without a real source.
 - An entity candidate match is a signal for review, not a confirmed identity. A similarity score is not a probability unless it has been calibrated and evaluated.
+- A relationship is a documented link, not proof of control. Shared addresses and procurement or supplier links never imply ownership or control.
+- A relationship without stored evidence must never be shown as verified, and proposed leads must never be presented as verified facts.
 - A discrepancy is an inconsistency between sources, not proof of wrongdoing.
 - Demo data is labelled as demo data everywhere it appears.
