@@ -1,0 +1,49 @@
+import * as Tooltip from '@radix-ui/react-tooltip';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+
+import { AppShell } from '../components/layout/AppShell';
+import { EntityReviewPage } from '../features/entity-review/EntityReviewPage';
+import { OrganizationProfilePage } from '../features/organizations/OrganizationProfilePage';
+import { OrganizationSearchPage } from '../features/organizations/OrganizationSearchPage';
+import { OverviewPage } from '../features/overview/OverviewPage';
+import { NAV_ITEMS } from './navigation';
+import { NotFoundPage } from './NotFoundPage';
+import { PendingModulePage } from './PendingModulePage';
+import { WorkspaceProvider } from './workspace';
+
+// Paths that render real pages instead of the planned-module preview.
+const IMPLEMENTED_PATHS = new Set([
+  '/overview',
+  '/organizations',
+  '/organizations/search',
+  '/entity-review',
+]);
+
+const PENDING_PATHS = NAV_ITEMS.map((item) => item.href).filter(
+  (href) => !IMPLEMENTED_PATHS.has(href),
+);
+
+export function App() {
+  return (
+    <WorkspaceProvider>
+      <Tooltip.Provider delayDuration={250} skipDelayDuration={150}>
+        <BrowserRouter>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route index element={<Navigate to="/overview" replace />} />
+              <Route path="/overview" element={<OverviewPage />} />
+              <Route path="/organizations" element={<OrganizationSearchPage mode="directory" />} />
+              <Route path="/organizations/search" element={<OrganizationSearchPage mode="search" />} />
+              <Route path="/organizations/:organizationId" element={<OrganizationProfilePage />} />
+              <Route path="/entity-review" element={<EntityReviewPage />} />
+              {PENDING_PATHS.map((path) => (
+                <Route key={path} path={path} element={<PendingModulePage specKey={path} />} />
+              ))}
+              <Route path="*" element={<NotFoundPage />} />
+            </Route>
+          </Routes>
+        </BrowserRouter>
+      </Tooltip.Provider>
+    </WorkspaceProvider>
+  );
+}

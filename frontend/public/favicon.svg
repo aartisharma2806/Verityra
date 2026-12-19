@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Verityra">
+  <rect width="32" height="32" rx="9" fill="#38205F"/>
+  <path d="M8.5 10.5 16 22.5l7.5-12" fill="none" stroke="#B99BDF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" transform="translate(2.4 -1.8)"/>
+  <path d="M8.5 10.5 16 22.5l7.5-12" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="16" cy="8" r="1.6" fill="#B99BDF"/>
+</svg>

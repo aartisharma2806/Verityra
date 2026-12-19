@@ -1,0 +1,47 @@
+/*
+ * Verityra design tokens — the single source of truth for colour, type,
+ * spacing, radius and elevation. Components must use these tokens through
+ * Tailwind utilities (for example bg-brand, text-muted, border-line) or the
+ * generated CSS variables. Do not add raw colour values in components.
+ */
+@import "tailwindcss";
+
+@theme {
+  /* Brand palette: royal purple, lavender and soft white */
+  --color-brand: #38205f;
+  --color-brand-deep: #291744;
+  --color-brand-soft: #4b2d7f;
+  --color-brand-tint: #f1ecfa;
+  --color-accent: #8b65c9;
+  --color-accent-strong: #7650b5;
+  --color-accent-tint: #ede5f8;
+  --color-canvas: #f7f5fc;
+  --color-surface: #ffffff;
+  --color-lavender: #dcd0f2;
+  --color-violet-soft: #b99bdf;
+  --color-ink: #282136;
+  --color-muted: #716a7d;
+  --color-line: #e8e1f0;
+
+  /* Semantic colours: use only for their meaning */
+  --color-verified: #568b73;
+  --color-verified-soft: #e9f1ed;
+  --color-pending: #d99a42;
+  --color-pending-soft: #faf0e1;
+  --color-discrepancy: #c96875;
+  --color-discrepancy-soft: #f8e9eb;
+
+  /* Typography */
+  --font-sans: "Manrope Variable", "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Shape */
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --radius-panel: 20px;
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px 0 rgb(40 33 54 / 0.04), 0 10px 30px -18px rgb(56 32 95 / 0.18);
+  --shadow-popover: 0 20px 48px -16px rgb(41 23 68 / 0.28), 0 2px 6px 0 rgb(41 23 68 / 0.06);
+  --shadow-sidebar: 8px 0 32px -24px rgb(41 23 68 / 0.55);
+}

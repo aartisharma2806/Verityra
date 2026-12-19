@@ -1,0 +1,1 @@
+"""Verityra backend application."""

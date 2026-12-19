@@ -2,7 +2,7 @@
 
 Verityra is an evidence-provenance and public supplier intelligence platform for research analysts. It links organizations, public procurement notices, review decisions and source evidence, and it keeps a traceable source for every claim.
 
-> **Milestone 2 status:** database foundation and Organization Intelligence. The backend reads and writes organizations, aliases and source records in PostgreSQL through a versioned API. The frontend Organization Search and Organization Profile pages load data from that API. The Intelligence Overview still shows clearly labelled demo data. All other modules open a "planned" preview page. Authentication and roles are not built yet.
+> **Milestone 3 status:** organization intelligence and explainable entity resolution. The backend stores organizations, aliases, source records, entity match candidates and reviewer decisions in PostgreSQL through a versioned API. The frontend Organization Search, Organization Profile and Entity Match Review pages load data from that API. The Intelligence Overview still shows clearly labelled demo data. All other modules open a "planned" preview page. Authentication and roles are not built yet.
 
 ## Stack
 
@@ -25,20 +25,21 @@ Port 5434 is used for PostgreSQL because another project on this machine already
 │       ├── app/               Routes, navigation model, workspace state, fallback pages
 │       ├── components/        Layout shell, UI primitives, charts, brand mark
 │       ├── features/organizations/  API client, hooks, search page, profile page, pagination
+│       ├── features/entity-review/  Entity Match Review page, confirm dialog, API, labels, types
 │       ├── features/overview/ Intelligence Overview page, cards and demo snapshot
 │       ├── lib/               Small helpers (class merging, formatting)
 │       └── styles/            tokens.css (single token source) and base.css
 ├── backend/
-│   ├── alembic/               Migrations (initial schema 7427a960f3d2)
+│   ├── alembic/               Migrations (initial schema, entity resolution)
 │   ├── app/
 │   │   ├── api/               Versioned router, dependencies, routes
 │   │   ├── core/              Settings and database session
-│   │   ├── models/            SQLAlchemy models (8 tables)
+│   │   ├── models/            SQLAlchemy models (10 tables)
 │   │   ├── schemas/           Pydantic request and response models
-│   │   ├── services/          Organization queries, writes and audit helper
+│   │   ├── services/          Organizations, name normalization, match scoring, candidates, audit
 │   │   ├── main.py            FastAPI app, health checks, CORS
 │   │   └── seed.py            Idempotent demo seed
-│   └── tests/                 Pytest suite (29 tests)
+│   └── tests/                 Pytest suite (63 tests)
 ├── ARCHITECTURE.md, DESIGN_SYSTEM.md, DEVELOPMENT_ROADMAP.md, TESTING.md,
 │   API_SPECIFICATION.md, DATABASE_SCHEMA.md
 ├── docker-compose.yml         PostgreSQL (5434) and Redis (6380)
@@ -94,6 +95,8 @@ npm run dev
 
 Open http://127.0.0.1:5180. The root path redirects to `/overview`.
 
+To see entity match candidates, open **Entity Match Review** (`/entity-review`) and select **Find candidates**, or call `POST http://127.0.0.1:8010/api/v1/entity-candidates/generate`. Seeding does not create candidates by itself.
+
 Checks:
 
 ```bash
@@ -115,7 +118,7 @@ Frontend scripts:
 Backend tests (from `backend/`):
 
 ```bash
-./.venv/Scripts/python.exe -m pytest -q
+./.venv/Scripts/python.exe -m pytest
 ```
 
 The tests create and migrate a separate `verityra_test` database on the same PostgreSQL server.
@@ -131,10 +134,19 @@ The tests create and migrate a separate `verityra_test` database on the same Pos
 | `CORS_ORIGINS` | Comma-separated allowed frontend origins |
 | `VITE_API_BASE_URL` | Frontend API base URL (default `http://127.0.0.1:8010/api/v1`) |
 | `TEST_DATABASE_URL` | Optional override for the test database URL |
+| `MATCH_THRESHOLD` | Minimum score for a candidate pair (default `55`) |
+| `MATCH_WEIGHT_NAME`, `MATCH_WEIGHT_IDENTIFIER`, `MATCH_WEIGHT_COUNTRY`, `MATCH_WEIGHT_ADDRESS`, `MATCH_WEIGHT_SECTOR`, `MATCH_WEIGHT_WEBSITE` | Transparent rule weights (defaults `50`, `25`, `15`, `10`, `5`, `5`) |
+| `IDENTIFIER_CONFLICT_PENALTY` | Points subtracted when registration identifiers conflict (default `20`) |
+| `MATCH_MAX_BLOCK_SIZE` | Blocks larger than this are skipped during candidate generation (default `100`) |
 
 ## Demo data
 
-Seeded records are fictional sample data. They are marked `(demo)` in their source names, their excerpts say "Sample record for demonstration only. Not from a real source.", and they carry no source URLs because no real source exists for them. The seed is idempotent and creates 10 organizations, 2 workspaces, 3 users and 5 memberships.
+Seeded records are fictional sample data. They are marked `(demo)` in their source names, their excerpts say "Sample record for demonstration only. Not from a real source.", and they carry no source URLs because no real source exists for them. The seed is idempotent and creates 12 organizations, 2 workspaces, 3 users and 5 memberships.
+
+Two seeded organizations are near-duplicates of existing records so Entity Match Review has candidates:
+
+- **Dunmore Transit Engineering Ltd** (identifier `IE-CRO-602915`, same country and sector as Dunmore Transit Engineering, different registration identifier).
+- **Halden Data Collective AB** (no registration identifier, same country and sector as Halden Data Collective, Swedish address).
 
 Overview figures, charts and activity are still demo data from `frontend/src/features/overview/overviewData.ts`. They do not come from the API.
 
@@ -145,20 +157,22 @@ In development only, the Overview page accepts two query parameters to show its 
 
 Production builds ignore these parameters.
 
-## What works in Milestone 2
+## What works in Milestone 3
 
 - Royal-purple design system from one token file (`frontend/src/styles/tokens.css`).
 - Responsive app shell: collapsible sidebar, mobile navigation drawer, top bar, breadcrumb, global search (`Ctrl+K`).
 - Backend health check `GET /health` and database readiness check `GET /health/ready`.
-- Database schema with 8 tables, constraints, indexes and timestamps, managed by Alembic.
-- Organization Intelligence API under `/api/v1/organizations`: create, list, search, detail, update, aliases and source records, with validation, pagination, filters and error codes.
-- Organization Search page (`/organizations/search`) with text search, country, sector and status filters, pagination, URL sync, and loading, empty and error states with retry.
-- Organization Directory page (`/organizations`) using the same list view without a search term.
-- Organization Profile page (`/organizations/:organizationId`) with details, aliases and paginated source records, plus not-found and error views.
-- Global search dialog (`Ctrl+K`) searches organizations through the API and opens the profile page.
-- Intelligence Overview with demo data, unchanged from Milestone 1.
-- Planned preview pages for the remaining modules and a 404 page.
-- Backend test suite: 29 tests.
+- Database schema with 10 tables, constraints, indexes and timestamps, managed by Alembic.
+- Organization Intelligence API under `/api/v1/organizations`: create, list, search, detail, update, aliases and source records. Organizations now also store an optional address.
+- Organization Search, Organization Directory and Organization Profile pages connected to the API.
+- Explainable entity resolution:
+  - Organization name normalization service (case, whitespace, punctuation, legal suffixes, common abbreviations, Unicode).
+  - Blocking-based candidate generation (name tokens, name prefix, registration identifier).
+  - Transparent weighted match score with signals, conflicts, missing information and a plain-language explanation.
+  - Entity Match Review page (`/entity-review`) with summary counts, filters, candidate list, side-by-side comparison, matching signals, conflicts, review history and Accept, Reject and Defer actions with confirmation dialogs and notes.
+  - Reviewer decisions are recorded with reviewer identity and time. They never merge or delete organization records.
+- Backend test suite: 63 tests.
+- Milestone 3 documentation updates.
 
 ## Documentation
 
@@ -168,4 +182,3 @@ Production builds ignore these parameters.
 - [TESTING.md](TESTING.md) — what was checked and how to repeat the checks.
 - [API_SPECIFICATION.md](API_SPECIFICATION.md) — endpoints, parameters, responses and error codes.
 - [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) — implemented tables, constraints and indexes.
-# Verityra
