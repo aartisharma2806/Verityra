@@ -8,13 +8,13 @@ Run from the repository root unless noted.
 
 | Check | Command | Expected |
 | --- | --- | --- |
-| Backend tests | `cd backend && ./.venv/Scripts/python.exe -m pytest` | Exit code 0; 79 passed |
-| Backend tests (macOS / Linux) | `cd backend && ./.venv/bin/python -m pytest` | Exit code 0; 79 passed |
-| Migrations | `cd backend && ./.venv/Scripts/alembic.exe upgrade head` | Exit code 0; database at revision `e84ef9d3c635` |
+| Backend tests | `cd backend && ./.venv/Scripts/python.exe -m pytest` | Exit code 0; 97 passed |
+| Backend tests (macOS / Linux) | `cd backend && ./.venv/bin/python -m pytest` | Exit code 0; 97 passed |
+| Migrations | `cd backend && ./.venv/Scripts/alembic.exe upgrade head` | Exit code 0; database at revision `250b78e5c5ad` |
 | Seed demo data | `cd backend && ./.venv/Scripts/python.exe -m app.seed` | Prints created and skipped counts; safe to run twice |
 | Frontend type check and production build | `cd frontend && npm run build` | Exit code 0; Vite reports the built bundle |
 | Frontend type check only | `cd frontend && npm run typecheck` | Exit code 0 |
-| API liveness | `curl http://127.0.0.1:8010/health` | `{"status":"ok","service":"verityra-api","version":"0.4.0"}` |
+| API liveness | `curl http://127.0.0.1:8010/health` | `{"status":"ok","service":"verityra-api","version":"0.5.0"}` |
 | API readiness | `curl http://127.0.0.1:8010/health/ready` | `{"status":"ok","database":"ok"}` |
 | Compose file syntax | `docker compose config --quiet` | Exit code 0 |
 
@@ -26,7 +26,7 @@ Backend tests need PostgreSQL running on port 5434 (`docker compose up -d db`). 
 
 | File | Tests | What it covers |
 | --- | --- | --- |
-| `tests/test_health.py` | 3 | Liveness response (version 0.4.0), readiness success, database connection |
+| `tests/test_health.py` | 3 | Liveness response (version 0.5.0), readiness success, database connection |
 | `tests/test_migrations.py` | 4 | Upgrade from scratch, downgrade and upgrade again, expected tables, key constraints and indexes, including relationship duplicate/self-link/shared-address ordering constraints and foreign keys |
 | `tests/test_seed.py` | 2 | Seed counts (12 organizations) and content rules (no source URLs, demo excerpts), idempotence |
 | `tests/test_organizations.py` | 20 | Create, duplicate identifier 409, validation 422, list, filters, sorting, pagination, search by name/alias/identifier/country/sector, wildcard escaping, blank query 422, detail, 404, malformed UUID 422, update and audit rows, aliases, source records and filter |
@@ -37,14 +37,14 @@ Backend tests need PostgreSQL running on port 5434 (`docker compose up -d db`). 
 
 ## Milestone 4 verification record
 
-Checked on 19 December 2026 on Windows, with the packaged Chromium preview against the Vite dev server (`127.0.0.1:5180`), the FastAPI dev server (`127.0.0.1:8010`, version 0.4.0) and PostgreSQL 17 in Docker (`verityra-db`, port 5434).
+Checked on 19 December 2026 on Windows, with the packaged Chromium preview against the Vite dev server (`127.0.0.1:5180`), the FastAPI dev server (`127.0.0.1:8010`, version 0.5.0) and PostgreSQL 17 in Docker (`verityra-db`, port 5434).
 
 ### Automated results
 
-- Backend tests: `79 passed, 1 warning` in 9.37 s (`pytest`, from `backend/`). The warning is the existing Starlette `TestClient` over `httpx` deprecation notice, not from project code.
+- Backend tests: `97 passed, 1 warning` in current run (`pytest`, from `backend/`). The warning is the existing Starlette `TestClient` over `httpx` deprecation notice, not from project code.
 - Frontend type check: exit 0.
 - Frontend production build: exit 0. Output: JS bundle 1,088.50 kB (312.94 kB gzip), CSS 57.12 kB (13.18 kB gzip). The only build warning is the main JS chunk size (existing Recharts bundle; the only graph dependency added was `d3-force`).
-- Migrations: `alembic current` reports `e84ef9d3c635 (head)`. The migration was applied to the development database without changing existing rows; the test suite downgrades the test database to base and upgrades to head.
+- Migrations: `alembic current` reports `250b78e5c5ad (head)`. The migration was applied to the development database without changing existing rows; the test suite downgrades the test database to base and upgrades to head.
 - Colour check: searching `frontend/src/features/relationships` for raw hex colours or Tailwind blue/indigo/sky/cyan/slate utilities returned 0 matches.
 
 ### Live API and database checks

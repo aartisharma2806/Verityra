@@ -22,6 +22,13 @@ EXPECTED_TABLES = {
     "relationships",
     "relationship_evidence",
     "relationship_reviews",
+    "procurement_notices",
+    "procurement_notice_versions",
+    "procurement_notice_events",
+    "procurement_notice_organizations",
+    "procurement_notice_match_reviews",
+    "procurement_import_jobs",
+    "procurement_import_errors",
 }
 
 

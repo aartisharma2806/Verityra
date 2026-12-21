@@ -3,6 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 
 import { AppShell } from '../components/layout/AppShell';
 import { EntityReviewPage } from '../features/entity-review/EntityReviewPage';
+import { OrganizationProcurementPage } from '../features/procurement/OrganizationProcurementPage';
+import { NoticeDetailPage } from '../features/procurement/NoticeDetailPage';
+import { NoticeSearchPage } from '../features/procurement/NoticeSearchPage';
+import { NoticeTimelinePage } from '../features/procurement/NoticeTimelinePage';
+import { ProcurementImportPage } from '../features/procurement/ProcurementImportPage';
+import { ProcurementOverviewPage } from '../features/procurement/ProcurementOverviewPage';
 import { OrganizationProfilePage } from '../features/organizations/OrganizationProfilePage';
 import { OrganizationSearchPage } from '../features/organizations/OrganizationSearchPage';
 import { OverviewPage } from '../features/overview/OverviewPage';
@@ -19,6 +25,9 @@ const IMPLEMENTED_PATHS = new Set([
   '/organizations/search',
   '/entity-review',
   '/relationships',
+  '/procurement',
+  '/procurement/notices',
+  '/procurement/timeline',
 ]);
 
 const PENDING_PATHS = NAV_ITEMS.map((item) => item.href).filter(
@@ -39,6 +48,13 @@ export function App() {
               <Route path="/organizations/:organizationId" element={<OrganizationProfilePage />} />
               <Route path="/entity-review" element={<EntityReviewPage />} />
               <Route path="/relationships" element={<RelationshipGraphPage />} />
+            <Route path="/procurement" element={<ProcurementOverviewPage />} />
+            <Route path="/procurement/overview" element={<ProcurementOverviewPage />} />
+            <Route path="/procurement/notices" element={<NoticeSearchPage />} />
+            <Route path="/procurement/notices/:noticeId" element={<NoticeDetailPage />} />
+            <Route path="/procurement/timeline" element={<NoticeTimelinePage />} />
+            <Route path="/procurement/import" element={<ProcurementImportPage />} />
+            <Route path="/organizations/:organizationId/procurement" element={<OrganizationProcurementPage />} />
               {PENDING_PATHS.map((path) => (
                 <Route key={path} path={path} element={<PendingModulePage specKey={path} />} />
               ))}

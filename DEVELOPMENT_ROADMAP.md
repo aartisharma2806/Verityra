@@ -78,6 +78,13 @@ Delivered:
 - **Tests and QA:** 16 new backend tests in `tests/test_relationships.py`; full suite 79 passed. Typecheck and production build passed; live API and browser checks covered interactions, responsive layouts at 1440/1280/1024/768/390, entity review and organization page regressions, and console errors (none).
 - **Docs:** all project documentation updated for Milestone 4.
 
+## Milestone 5 — Procurement Intelligence and Notice Monitoring (done)
+
+- **Database:** migration `250b78e5c5ad` adds `procurement_notices`, `procurement_notice_versions`, `procurement_notice_events`, `procurement_notice_organizations`, `procurement_notice_match_reviews`, `procurement_import_jobs` and `procurement_import_errors`. Per-field provenance is stored as JSONB on the notice.
+- **API:** `/api/v1/procurement` endpoints for notices, versions, history, events, timeline, monitoring summary, sources, imports and match review; plus `/api/v1/organizations/{id}/procurement-notices`. Backend version is 0.5.0.
+- **Frontend:** Procurement Overview, Notice Search, Notice Detail, Notice Timeline, Import and Data Sources, and Organization-linked Procurement Activity pages.
+- **Tests:** 18 new backend tests in `tests/test_procurement.py`; full suite 97 passed.
+
 Not in Milestone 4:
 
 - No authentication or roles. Review actions are recorded under the seeded reviewer account (Idris Bello in demo data) or an explicit validated `reviewer_id` supplied to the API.

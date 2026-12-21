@@ -2,7 +2,7 @@
 
 Verityra is an evidence-provenance and public supplier intelligence platform for research analysts. It links organizations, public procurement notices, review decisions and source evidence, and it keeps a traceable source for every claim.
 
-> **Milestone 4 status:** organization intelligence, explainable entity resolution and the Relationship Intelligence Graph. The backend stores organizations, aliases, source records, entity match candidates, reviewer decisions, relationships, relationship evidence and relationship reviews in PostgreSQL through a versioned API (0.4.0). The frontend Organization Search, Organization Profile, Entity Match Review and Relationship Graph pages load data from that API. The Intelligence Overview still shows clearly labelled demo data. All other modules open a "planned" preview page. Authentication and roles are not built yet.
+> **Milestone 5 status:** adds procurement intelligence and notice monitoring. The backend stores procurement notices, source versions, notice events, organization links, match reviews and import jobs in PostgreSQL through a versioned API (0.5.0). The frontend has Procurement Overview, Notice Search, Notice Detail, Notice Timeline, Import and Data Sources, and Organization-linked Procurement Activity pages. Authentication and roles are not built yet.
 
 ## Stack
 
@@ -169,7 +169,7 @@ Production builds ignore these parameters.
 
 - Royal-purple design system from one token file (`frontend/src/styles/tokens.css`).
 - Responsive app shell: collapsible sidebar, mobile navigation drawer, top bar, breadcrumb, global search (`Ctrl+K`).
-- Backend health check `GET /health` and database readiness check `GET /health/ready` (API version 0.4.0).
+- Backend health check `GET /health` and database readiness check `GET /health/ready` (API version 0.5.0).
 - Database schema with 13 tables, constraints, indexes and timestamps, managed by Alembic (latest migration `e84ef9d3c635`).
 - Organization Intelligence API under `/api/v1/organizations`: create, list, search, detail, update, aliases, source records and organization relationships. Organizations also store an optional address.
 - Organization Search, Organization Directory and Organization Profile pages connected to the API.

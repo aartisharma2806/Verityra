@@ -1,8 +1,8 @@
 # Verityra Architecture
 
-This document describes what exists today (Milestone 4) and the intended shape of later milestones. Planned parts are marked **planned** and are not implemented yet.
+This document describes what exists today (Milestone 5) and the intended shape of later milestones. Planned parts are marked **planned** and are not implemented yet.
 
-## Current state (Milestone 4)
+## Current state (Milestone 5)
 
 ```
 Browser
@@ -15,7 +15,7 @@ Frontend SPA (React 19 + TypeScript + Vite 8 + Tailwind CSS 4)
   │    • Relationship Graph page (SVG + d3-force)
   │  static demo snapshot (Overview only)
   ▼
-Backend (FastAPI, http://127.0.0.1:8010, version 0.4.0)
+Backend (FastAPI, http://127.0.0.1:8010, version 0.5.0)
   ├── GET /health, GET /health/ready
   ├── /api/v1/organizations          (create, list, search, detail, update, aliases, source records, relationships)
   ├── /api/v1/entity-candidates      (generate, list, summary, detail, explanation, reviews, accept, reject, defer)
@@ -27,6 +27,7 @@ PostgreSQL 17 (Docker Compose, 127.0.0.1:5434), schema managed by Alembic
   ├── migration 7427a960f3d2: initial schema (8 tables)
   ├── migration c4d4cdb02514: entity resolution (entity_candidates, entity_reviews, organizations.address)
   └── migration e84ef9d3c635: relationship graph (relationships, relationship_evidence, relationship_reviews)
+  └── migration 250b78e5c5ad: procurement intelligence (procurement_notices, versions, events, organizations, match reviews, import jobs, import errors)
 ```
 
 Redis 7 (port 6380) is declared in `docker-compose.yml` but not used by the app yet.
@@ -129,7 +130,7 @@ The sidebar shows a "Demo environment" note, and the footer says that Overview f
 
 Location: `backend/`
 
-- `app/main.py` creates the FastAPI app (version 0.4.0) with CORS for the dev frontend origins and docs at `/api/docs` and `/api/openapi.json`.
+- `app/main.py` creates the FastAPI app (version 0.5.0) with CORS for the dev frontend origins and docs at `/api/docs` and `/api/openapi.json`.
 - `GET /health` returns service status, name and version. It does not touch the database.
 - `GET /health/ready` runs `SELECT 1` and returns 503 when the database is unavailable.
 - `app/core/config.py` loads settings from the environment and from `backend/.env` then the repository root `.env`. `DATABASE_URL` is required. Match weights, threshold, identifier conflict penalty and block size limit are configurable here.
@@ -147,7 +148,7 @@ Location: `backend/`
 - `app/services/relationships.py` creates proposed relationships with evidence in one transaction, validates source records and evidence defaults, prevents duplicates, lists/detail/organization relationships, builds graph data, attaches evidence, records review actions with row locks and audit rows, and computes summary counts.
 - `app/services/audit.py` writes append-only audit rows.
 - `app/seed.py` inserts deterministic fictional demo data. `python -m app.seed` is idempotent. Seeding does not create relationships.
-- `alembic/` holds the migration environment, the initial migration `7427a960f3d2`, the entity resolution migration `c4d4cdb02514` and the relationship graph migration `e84ef9d3c635`.
+- `alembic/` holds the migration environment, the initial migration `7427a960f3d2`, the entity resolution migration `c4d4cdb02514`, the relationship graph migration `e84ef9d3c635` and the procurement migration `250b78e5c5ad`.
 
 ### Organization behavior
 

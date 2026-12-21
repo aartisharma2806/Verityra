@@ -1,14 +1,15 @@
 # Verityra Database Schema
 
-## Current state (Milestone 4)
+## Current state (Milestone 5)
 
-PostgreSQL 17 stores the Milestone 4 schema (13 tables). Alembic manages it with three migrations:
+PostgreSQL 17 stores the Milestone 5 schema (20 tables). Alembic manages it with four migrations:
 
 | Revision | File | Change |
 | --- | --- | --- |
 | `7427a960f3d2` | `backend/alembic/versions/7427a960f3d2_initial_schema.py` | Initial 8 tables |
 | `c4d4cdb02514` | `backend/alembic/versions/c4d4cdb02514_entity_resolution.py` | Adds `entity_candidates`, `entity_reviews` and the nullable column `organizations.address` |
 | `e84ef9d3c635` | `backend/alembic/versions/e84ef9d3c635_relationship_graph.py` | Adds `relationships`, `relationship_evidence` and `relationship_reviews` |
+| `250b78e5c5ad` | `backend/alembic/versions/250b78e5c5ad_procurement_intelligence.py` | Adds `procurement_notices`, `procurement_notice_versions`, `procurement_notice_events`, `procurement_notice_organizations`, `procurement_notice_match_reviews`, `procurement_import_jobs` and `procurement_import_errors` |
 
 All three migrations only add tables or one nullable column. None changes or deletes existing organization, source, candidate or review data. The relationship migration downgrade drops only its three tables.
 

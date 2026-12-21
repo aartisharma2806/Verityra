@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     relationship_graph_default_depth: int = 1
     relationship_graph_max_depth: int = 3
 
+    # Procurement intelligence. Match scores are rule scores, not probabilities.
+    procurement_match_threshold: int = 55
+    procurement_csv_max_rows: int = 500
+    procurement_new_window_days: int = 7
+    procurement_closing_soon_days: int = 7
+    procurement_recently_closed_days: int = 30
+
     @property
     def relationship_enabled_type_list(self) -> list[str]:
         return [item.strip() for item in self.relationship_enabled_types.split(",") if item.strip()]

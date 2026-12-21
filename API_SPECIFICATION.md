@@ -1,10 +1,10 @@
 # Verityra API Specification
 
-## Current state (Milestone 4)
+## Current state (Milestone 5)
 
 Base URL: `http://127.0.0.1:8010`
 
-API version: `0.4.0`
+API version: `0.5.0`
 
 The frontend calls the organization endpoints, the entity resolution endpoints and the relationship endpoints. Authentication is not built yet: the API has no sign-in, sessions or role checks. All endpoints are open on localhost.
 
@@ -23,7 +23,7 @@ CORS: allowed origins come from `CORS_ORIGINS` (default `http://127.0.0.1:5180,h
 Liveness check. Does not touch the database.
 
 ```json
-{ "status": "ok", "service": "verityra-api", "version": "0.4.0" }
+{ "status": "ok", "service": "verityra-api", "version": "0.5.0" }
 ```
 
 ### `GET /health/ready`

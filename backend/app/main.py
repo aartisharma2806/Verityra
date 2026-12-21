@@ -21,7 +21,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 
 APP_NAME = "Verityra API"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 
 
 def create_app() -> FastAPI:

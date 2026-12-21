@@ -12,6 +12,10 @@ interface TopbarProps {
 }
 
 function getPageTitle(pathname: string): string {
+  if (pathname === '/procurement' || pathname === '/procurement/overview') return 'Procurement Overview';
+  if (pathname === '/procurement/import') return 'Import and Data Sources';
+  if (/^\/procurement\/notices\/[^/]+$/.test(pathname)) return 'Notice Detail';
+  if (/^\/organizations\/[^/]+\/procurement$/.test(pathname)) return 'Organization Procurement Activity';
   const active = getActiveNavItem(pathname);
   if (active) return active.label;
   if (pathname.startsWith('/organizations/')) return 'Organization Profiles';
