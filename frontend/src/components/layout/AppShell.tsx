@@ -93,8 +93,8 @@ export function AppShell() {
         </main>
 
         <footer className="mx-auto flex w-full max-w-[1480px] flex-col gap-1 px-4 pb-6 text-[11px] leading-4 text-muted sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <span>Verityra · Milestone 5 preview</span>
-          <span>Overview figures are demo data. Organization, review and relationship records load from the Verityra API.</span>
+          <span>Verityra · Milestone 6 preview</span>
+          <span>Overview figures are demo data. Organization, procurement, evidence, discrepancy and report records load from the Verityra API.</span>
         </footer>
       </div>
 

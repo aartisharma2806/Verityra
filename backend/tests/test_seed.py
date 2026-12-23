@@ -25,6 +25,28 @@ def test_seed_is_idempotent(db_session: Session):
     assert db_session.scalar(select(func.count()).select_from(WorkspaceMember)) == 5
 
 
+def test_seed_populates_extracted_fields_for_demo_discrepancies(db_session: Session):
+    seed_database(db_session)
+    records = db_session.scalars(
+        select(SourceRecord).where(SourceRecord.extracted_fields.is_not(None))
+    ).all()
+    assert len(records) >= 5
+    assert all("source_url" not in (record.extracted_fields or {}) for record in records)
+    legal_names = {
+        (record.extracted_fields or {}).get("legal_name")
+        for record in records
+        if record.external_reference.startswith("DEMO-01-")
+    }
+    assert "Aurelia Civic Systems B.V." in legal_names
+    assert "Aurelia Civic Systems N.V." in legal_names
+    identifiers = {
+        (record.extracted_fields or {}).get("registration_identifier")
+        for record in records
+        if record.external_reference.startswith("DEMO-02-")
+    }
+    assert len(identifiers) == 2
+
+
 def test_seed_does_not_invent_source_urls(db_session: Session):
     seed_database(db_session)
     record_urls = db_session.scalar(

@@ -2,6 +2,16 @@
 
 from app.models.audit import AuditLog
 from app.models.base import Base
+from app.models.discrepancy import (
+    DiscrepancyCategory,
+    DiscrepancyEntityType,
+    DiscrepancyEvidence,
+    DiscrepancyRecord,
+    DiscrepancyReview,
+    DiscrepancyReviewDecision,
+    DiscrepancySeverity,
+    DiscrepancyStatus,
+)
 from app.models.entity_resolution import EntityCandidate, EntityReview, ReviewDecision, ReviewStatus
 from app.models.evidence import DocumentType, SourceDocument, SourceRecord, SourceType
 from app.models.organization import AliasType, Organization, OrganizationAlias, OrganizationStatus
@@ -23,6 +33,7 @@ from app.models.procurement import (
     ProcurementNoticeVersion,
     ProcurementSourceType,
 )
+from app.models.reports import ReportItemType, ReportStatus, ResearchReport, ResearchReportItem
 from app.models.relationship import (
     Relationship,
     RelationshipEvidence,
@@ -37,6 +48,14 @@ __all__ = [
     "AliasType",
     "AuditLog",
     "Base",
+    "DiscrepancyCategory",
+    "DiscrepancyEntityType",
+    "DiscrepancyEvidence",
+    "DiscrepancyRecord",
+    "DiscrepancyReview",
+    "DiscrepancyReviewDecision",
+    "DiscrepancySeverity",
+    "DiscrepancyStatus",
     "DocumentType",
     "EntityCandidate",
     "EntityReview",
@@ -59,6 +78,8 @@ __all__ = [
     "ProcurementNoticeStatus",
     "ProcurementNoticeVersion",
     "ProcurementSourceType",
+    "ReportItemType",
+    "ReportStatus",
     "Relationship",
     "RelationshipEvidence",
     "RelationshipReview",
@@ -66,6 +87,8 @@ __all__ = [
     "RelationshipStatus",
     "RelationshipType",
     "ReviewDecision",
+    "ResearchReport",
+    "ResearchReportItem",
     "ReviewStatus",
     "SourceDocument",
     "SourceRecord",

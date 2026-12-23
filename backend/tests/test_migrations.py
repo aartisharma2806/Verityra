@@ -29,6 +29,11 @@ EXPECTED_TABLES = {
     "procurement_notice_match_reviews",
     "procurement_import_jobs",
     "procurement_import_errors",
+    "discrepancy_records",
+    "discrepancy_evidence",
+    "discrepancy_reviews",
+    "research_reports",
+    "research_report_items",
 }
 
 
@@ -44,6 +49,48 @@ def test_database_is_at_alembic_head(migrated_engine):
     with migrated_engine.connect() as connection:
         revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     assert revision == head
+
+
+def test_m6_columns_constraints_and_foreign_keys(migrated_engine):
+    with migrated_engine.connect() as connection:
+        inspector = inspect(connection)
+        source_columns = {column["name"] for column in inspector.get_columns("source_records")}
+        discrepancy_checks = {
+            item["name"] for item in inspector.get_check_constraints("discrepancy_records")
+        }
+        evidence_checks = {
+            item["name"] for item in inspector.get_check_constraints("discrepancy_evidence")
+        }
+        review_checks = {
+            item["name"] for item in inspector.get_check_constraints("discrepancy_reviews")
+        }
+        evidence_uniques = inspector.get_unique_constraints("discrepancy_evidence")
+        report_item_uniques = inspector.get_unique_constraints("research_report_items")
+        discrepancy_fks = inspector.get_foreign_keys("discrepancy_records")
+        item_fks = inspector.get_foreign_keys("research_report_items")
+
+    assert "extracted_fields" in source_columns
+    assert "ck_discrepancies_one_entity" in discrepancy_checks
+    assert "ck_discrepancies_summary_not_blank" in discrepancy_checks
+    assert "ck_discrepancies_reason_not_blank" in discrepancy_checks
+    assert "ck_discrepancy_evidence_side" in evidence_checks
+    assert "ck_discrepancy_evidence_url_scheme" in evidence_checks
+    assert "ck_discrepancy_reviews_notes_not_blank" in review_checks
+    assert any(
+        constraint["column_names"] == ["discrepancy_id", "evidence_key"]
+        for constraint in evidence_uniques
+    )
+    assert any(
+        constraint["column_names"] == ["report_id", "item_type", "item_ref"]
+        for constraint in report_item_uniques
+    )
+    discrepancy_fk_map = {fk["constrained_columns"][0]: fk for fk in discrepancy_fks}
+    assert discrepancy_fk_map["organization_id"]["referred_table"] == "organizations"
+    assert discrepancy_fk_map["organization_id"]["options"].get("ondelete") == "RESTRICT"
+    assert discrepancy_fk_map["notice_id"]["options"].get("ondelete") == "RESTRICT"
+    item_fk_map = {fk["constrained_columns"][0]: fk for fk in item_fks}
+    assert item_fk_map["report_id"]["referred_table"] == "research_reports"
+    assert item_fk_map["report_id"]["options"].get("ondelete") == "CASCADE"
 
 
 def test_organization_constraints_and_indexes(migrated_engine):

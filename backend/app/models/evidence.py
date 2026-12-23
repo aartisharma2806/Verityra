@@ -7,6 +7,7 @@ from datetime import date, datetime
 from enum import Enum as PyEnum
 
 from sqlalchemy import CheckConstraint, Date, DateTime, Enum, ForeignKey, Index, String, Text, Uuid, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -105,6 +106,11 @@ class SourceRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     retrieved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Optional structured values extracted from this record (legal_name,
+    # registration_identifier, address, country, website). The original excerpt
+    # is never changed; these derived values exist only for side-by-side
+    # comparison. NULL means no structured values were extracted.
+    extracted_fields: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     organization: Mapped["Organization"] = relationship(back_populates="source_records")
     source_document: Mapped[SourceDocument | None] = relationship(back_populates="records")

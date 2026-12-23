@@ -241,6 +241,38 @@ DEMO_ORGANIZATIONS = [
 ]
 
 
+# Structured values extracted from specific demo source records. A few values
+# differ on purpose so the deterministic discrepancy rules have demo material.
+# The original demo excerpts stay unchanged.
+DEMO_EXTRACTED_FIELDS: dict[tuple[str, str], dict[str, str]] = {
+    ("org-aurelia-civic", "Companies Registry extract"): {
+        "legal_name": "Aurelia Civic Systems B.V.",
+        "registration_identifier": "NL-KVK-88412031",
+        "country": "Netherlands",
+        "address": "12 Meridiaanweg, Rotterdam",
+    },
+    ("org-aurelia-civic", "Official gazette"): {
+        "legal_name": "Aurelia Civic Systems N.V.",
+        "registration_identifier": "NL-KVK-88412031",
+        "country": "Netherlands",
+    },
+    ("org-aurelia-civic", "Procurement notices portal"): {
+        "legal_name": "Aurelia Civic Systems B.V.",
+        "address": "14 Meridiaanweg, Rotterdam",
+    },
+    ("org-briarwood-works", "Companies Registry extract"): {
+        "legal_name": "Briarwood Public Works Limited",
+        "registration_identifier": "UK-COH-11482093",
+        "country": "United Kingdom",
+    },
+    ("org-briarwood-works", "Official gazette"): {
+        "legal_name": "Briarwood Public Works Limited",
+        "registration_identifier": "UK-COH-88482093",
+        "country": "United Kingdom",
+    },
+}
+
+
 def _seed_workspaces_and_users(db: Session) -> None:
     workspace_ids: dict[str, uuid.UUID] = {}
     for item in DEMO_WORKSPACES:
@@ -289,6 +321,15 @@ def _seed_organizations(db: Session) -> tuple[int, int]:
         organization_id = demo_id("organization", item["key"])
         if db.get(Organization, organization_id) is not None:
             skipped += 1
+            # Backfill structured values on demo records created before M6 so
+            # existing demo workspaces get comparable values without a reset.
+            for record_index, source_name in enumerate(item["sources"]):
+                record = db.get(
+                    SourceRecord, demo_id("source-record", f"{item['key']}:{record_index}")
+                )
+                extracted = DEMO_EXTRACTED_FIELDS.get((item["key"], source_name))
+                if record is not None and extracted and record.extracted_fields is None:
+                    record.extracted_fields = extracted
             continue
 
         organization = Organization(
@@ -338,6 +379,7 @@ def _seed_organizations(db: Session) -> tuple[int, int]:
                     source_url=None,
                     retrieved_at=retrieved_at,
                     excerpt=DEMO_EXCERPT,
+                    extracted_fields=DEMO_EXTRACTED_FIELDS.get((item["key"], source_name)),
                 )
             )
         created += 1

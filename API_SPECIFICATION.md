@@ -1,12 +1,22 @@
 # Verityra API Specification
 
-## Current state (Milestone 5)
+## Current state (Milestone 6)
 
 Base URL: `http://127.0.0.1:8010`
 
-API version: `0.5.0`
+API version: `0.6.0`
 
-The frontend calls the organization endpoints, the entity resolution endpoints and the relationship endpoints. Authentication is not built yet: the API has no sign-in, sessions or role checks. All endpoints are open on localhost.
+The frontend calls the organization, entity resolution, relationship, procurement, evidence, discrepancy and report endpoints. All of these are implemented. Authentication is not built yet: the API has no sign-in, sessions or role checks. All endpoints are open on localhost.
+
+Implemented endpoint groups:
+
+- `/api/v1/organizations` — organizations, aliases, source records, relationships and procurement notices
+- `/api/v1/entity-candidates` — entity candidates and review decisions
+- `/api/v1/relationships` — relationship graph, evidence and review decisions
+- `/api/v1/procurement` — notices, versions, history, events, timeline, monitoring, sources, imports and match review
+- `/api/v1/evidence` — unified Evidence Explorer over existing provenance records
+- `/api/v1/discrepancies` — deterministic detection, findings and human review workflow
+- `/api/v1/reports` — research reports and HTML export
 
 Interactive docs:
 
@@ -23,7 +33,7 @@ CORS: allowed origins come from `CORS_ORIGINS` (default `http://127.0.0.1:5180,h
 Liveness check. Does not touch the database.
 
 ```json
-{ "status": "ok", "service": "verityra-api", "version": "0.5.0" }
+{ "status": "ok", "service": "verityra-api", "version": "0.6.0" }
 ```
 
 ### `GET /health/ready`
@@ -597,6 +607,285 @@ Retrieve the review history for a relationship, newest first.
 
 Responses: `200`, `404` relationship not found, `422` malformed UUID.
 
+## Procurement endpoints (Milestone 5)
+
+All paths below start with `/api/v1/procurement`, except the organization-linked notices endpoint. Notices come from manual entry or uploaded CSV files. **Live source synchronisation is not implemented**; source capabilities report `live_sync: false`. Notice-to-organization match scores are rule scores, not probabilities.
+
+Notice statuses: `open`, `closed`, `cancelled`, `awarded` (or null). Source types: `portal`, `dataset`, `manual`, `csv`, `other`. Event types: `created`, `updated`, `field_changed`, `organization_linked`, `match_reviewed`. Import job statuses: `completed`, `completed_with_errors`, `failed`.
+
+### `GET /api/v1/procurement/sources`
+
+Lists source capabilities (`key`, `name`, `source_type`, `status`, `description`, `live_sync`, `notes`) and a `monitoring_note`. No live connectors exist.
+
+### `GET /api/v1/procurement/monitoring/summary`
+
+Returns monitoring counts: `total_notices`, `open_notices`, `closed_notices`, `awarded_notices`, `cancelled_notices`, `status_unknown`, `new_notices`, `updated_notices`, `closing_soon`, `recently_closed`, `pending_matches`, `notices_missing_source_url`, the three window lengths and `generated_at`.
+
+### `GET /api/v1/procurement/timeline`
+
+Global append-only notice event timeline.
+
+Query parameters: `event_type`, `notice_id`, `organization_id`, `occurred_after`, `occurred_before` (ISO timestamps), `page`, `page_size`. Returns a page of `NoticeEventRead` items: `id`, `notice_id`, `notice_title`, `version_id`, `event_type`, `field_name`, `old_value`, `new_value`, `message`, `created_at`.
+
+### `POST /api/v1/procurement/notices`
+
+Create one manual notice with its initial version and `created` event.
+
+Request body: `title` (required, 1–400), and optional `reference_number`, `source_identifier`, `issuing_organization_name`, `issuing_organization_id`, `supplier_names` (up to 50), `category`, `description`, `estimated_value`, `currency` (three-letter code), `publication_date`, `submission_deadline`, `notice_status`, `location`, `source_name` (default `Manual entry`), `source_type` (default `manual`), `source_url` (http/https or null). Missing values stay null and are never generated.
+
+Responses: `201` `NoticeDetail`, `404` linked organization not found, `422` validation error. Writes `procurement.notice_created`.
+
+### `GET /api/v1/procurement/notices`
+
+List notices with filters and sorting.
+
+| Parameter | Type | Notes |
+| --- | --- | --- |
+| `q` | string | Text search |
+| `status` | string | `open`, `closed`, `cancelled`, `awarded` |
+| `category`, `location` | string | Filters |
+| `issuing_organization_id`, `linked_organization_id` | uuid | Organization filters |
+| `has_pending_matches` | boolean | Only notices with pending proposed organization matches |
+| `published_from`, `published_to` | date | Publication date range |
+| `closing_before`, `closing_after` | timestamp | Submission deadline range |
+| `first_seen_after` | timestamp | First-seen filter |
+| `sort` | string | `publication_date`, `submission_deadline`, `first_seen` (default), `updated`, `title` |
+| `order` | string | `asc` or `desc` (default `desc`) |
+| `page`, `page_size` | integer | See pagination |
+
+Returns a page of `NoticeSummary`: `id`, `title`, `reference_number`, `issuing_organization_name`, `issuer_organization`, `supplier_count`, `category`, `estimated_value`, `currency`, `publication_date`, `submission_deadline`, `notice_status`, `location`, source fields, `first_seen_at`, `last_seen_at`, `last_changed_at`, `pending_match_count`, `created_at`, `updated_at`.
+
+### `GET /api/v1/procurement/notices/{notice_id}`
+
+Returns `NoticeDetail`: `NoticeSummary` plus `description`, `source_document_id`, `source_document_title`, `dedupe_key`, `field_provenance` (per field: `field`, `value`, `source_name`, `source_identifier`, `source_url`, `retrieved_at`, `version_id`, `import_job_id`, `changed_at`), `organization_links`, `version_count`, `latest_version_retrieved_at`, `created_event_at`, `allowed_actions`.
+
+Responses: `200`, `404` (`Notice not found`), `422` malformed UUID.
+
+### `GET /api/v1/procurement/notices/{notice_id}/versions`
+
+Returns `{ "items": [NoticeVersionRead], "total": n }`. Each version has `id`, `notice_id`, `import_job_id`, `source_name`, `source_identifier`, `source_url`, `retrieved_at`, `content_hash`, `snapshot`, `raw_payload`, `change_summary`, `created_at`.
+
+### `GET /api/v1/procurement/notices/{notice_id}/history`
+
+Returns `{ "notice_id", "versions": [...], "events": [...], "last_changed_at" }`.
+
+### `GET /api/v1/procurement/notices/{notice_id}/events`
+
+Page of `NoticeEventRead` for one notice (`page`, `page_size`).
+
+### `POST /api/v1/procurement/notices/{notice_id}/links/{link_id}/review`
+
+Review a proposed notice-to-organization match.
+
+Request body: `decision` (`confirm` or `reject`), optional `review_notes` (up to 2000 characters) and optional `reviewer_id` (validated; otherwise the seeded reviewer resolver is used). Returns `MatchReviewResponse` with the updated `link` and `review`. Responses: `200`, `404` notice or link not found, `409` match already reviewed or reviewer problem, `422` validation error. Writes `procurement.match_confirmed` or `procurement.match_rejected`.
+
+### `POST /api/v1/procurement/imports/csv/preview`
+
+Validate CSV text without saving anything.
+
+Request body: `csv_text` (1–2,000,000 characters), `source_name` (1–200), optional `source_type` (default `csv`) and `file_name`.
+
+Response: `source_name`, `file_name`, `total_rows`, `columns`, `missing_required_columns`, `valid_rows`, `error_rows`, `warning_count`, `new_notices`, `existing_notices`, `duplicate_rows_in_file`, `rows`, `issues`, `truncated`. Row limit is `PROCUREMENT_CSV_MAX_ROWS` (default 500).
+
+### `POST /api/v1/procurement/imports/csv`
+
+Import CSV text. Same request body as preview. Creates a completed import job, notices, versions, append-only events and proposed organization links.
+
+Responses: `201` `ImportResult` (`job`, `created_notices`, `updated_notices`, `unchanged_notices`, `error_rows`, `warning_count`, `notices`), `422` validation error. Writes `procurement.import_completed` and notice-level audit rows.
+
+### `GET /api/v1/procurement/imports`
+
+List import jobs (`status`, `source_name`, `page`, `page_size`). Page of `ImportJobRead`: `id`, `source_name`, `source_type`, `mode`, `status`, `file_name`, `total_rows`, `created_count`, `updated_count`, `unchanged_count`, `error_count`, `warning_count`, `summary`, `details`, `completed_at`, `created_at`.
+
+### `GET /api/v1/procurement/imports/{job_id}`
+
+Returns `ImportJobDetail` (`ImportJobRead` plus `errors`). `404` not found, `422` malformed UUID.
+
+### `GET /api/v1/procurement/imports/{job_id}/errors`
+
+Returns a list of `ImportIssue` (`row_number`, `severity`, `field`, `message`, `raw_value`). Optional `severity` filter: `error` or `warning`.
+
+### `GET /api/v1/organizations/{organization_id}/procurement-notices`
+
+Notices linked to one organization. Query: `q`, `status`, `has_pending_matches`, `sort`, `order`, `page`, `page_size`. Returns a page of `NoticeSummary`. `404` when the organization does not exist.
+
+## Evidence Explorer endpoints (Milestone 6)
+
+All paths below start with `/api/v1/evidence`. Evidence is a read-only view over existing provenance records; it does not copy data into a new table. Each evidence item has a composite ID `type:uuid`, where `type` is one of `source_record`, `source_document`, `organization_alias`, `relationship_evidence`, `notice_version`, `notice_event`, `discrepancy`.
+
+**Scale and verification limits:** each source type is read with a hard cap of 3,000 rows (`MAX_ROWS_PER_TYPE`), and the merged list is searched, filtered, sorted and paginated in memory. Source verification status is not tracked.
+
+### Evidence item shape
+
+`EvidenceItem` fields: `id` (composite string), `evidence_type`, `title`, `excerpt` (stored excerpt or null), `description`, `source` (`source_document_id`, `source_document_title`, `source_name`, `source_type`, `source_url`, `external_reference`, `retrieved_at`, `publication_date`), `organization` (`id`, `canonical_name`, `country` or null), `notice` (`id`, `title`, `reference_number` or null), `occurred_at`, `created_at`, `has_discrepancy`, `discrepancy_count`, `provenance_note`, `missing_information` (explicit list of unavailable fields).
+
+`EvidenceDetail` adds `related_evidence`, `related_discrepancies`, `version_history`, `original_content`, `content_available`, `content_unavailable_reason`.
+
+### `GET /api/v1/evidence`
+
+List evidence, newest first by `occurred_at` (falling back to `created_at`).
+
+| Parameter | Type | Notes |
+| --- | --- | --- |
+| `q` | string | Every token must match title, excerpt, description, organization name, notice title/reference, source name, document title or external reference (case-insensitive) |
+| `evidence_type` | string | One of the seven types above; any other value returns `422` |
+| `source_type` | string | Exact source type shown on the item (for example `registry`, `procurement`, `document`, `notice_version`, `notice_event`, `discrepancy`) |
+| `organization_id` | uuid | Items linked to this organization |
+| `notice_id` | uuid | Items linked to this notice |
+| `date_from`, `date_to` | date | Inclusive range over the occurrence day |
+| `has_discrepancy` | boolean | Only items linked (or not linked) to a discrepancy |
+| `page`, `page_size` | integer | See pagination |
+
+Returns a page of `EvidenceItem`. Unknown/missing records return `404`; validation errors return `422`.
+
+### `GET /api/v1/evidence/summary`
+
+Returns `total_evidence`, `source_documents`, `organization_linked`, `notice_linked`, `discrepancy_linked`, `recently_added`, `recent_window_days`, `counts_by_type` (`source_records`, `source_documents`, `organization_aliases`, `relationship_evidence`, `notice_versions`, `notice_events`, `discrepancies`), `generated_at` and `notes`.
+
+### `GET /api/v1/evidence/{evidence_id}`
+
+Retrieve one evidence item by composite ID (for example `source_record:37561cee-...`). Returns `EvidenceDetail`. Any malformed value, unknown type or missing row returns `404` (`Evidence not found`). Stored excerpts and metadata are returned as stored; missing URLs and excerpts stay null and appear in `missing_information`.
+
+## Discrepancy endpoints (Milestone 6)
+
+All paths below start with `/api/v1/discrepancies`. Detection is deterministic (`rules_v1`) and compares stored values only. A finding is an explainable comparison, not proof of misconduct.
+
+- Categories: `organization_name_inconsistency`, `organization_identifier_conflict`, `organization_address_inconsistency`, `organization_country_inconsistency`, `organization_website_inconsistency`, `procurement_field_change`
+- Entity types: `organization`, `procurement_notice`
+- Statuses: `pending`, `investigating`, `confirmed`, `rejected`, `deferred`, `resolved`
+- Severities: `low`, `medium`, `high`
+- Review decisions: `investigate`, `confirm`, `reject`, `defer`, `resolve`, `note`
+
+### `GET /api/v1/discrepancies`
+
+List findings (superseded findings are hidden by default).
+
+| Parameter | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `q` | string | | Every token must match summary, detection reason, field name, finding ID, organization name/identifier, notice title/reference |
+| `category` | string | | Category filter |
+| `status` | string | | Status filter (query alias `status`) |
+| `severity` | string | | Severity filter |
+| `organization_id`, `notice_id` | uuid | | Entity filters |
+| `date_from`, `date_to` | timestamp | | Range over `last_detected_at` |
+| `include_superseded` | boolean | `false` | Include superseded findings |
+| `sort` | string | `detected` | `detected` (`last_detected_at`), `status`, `severity` |
+| `order` | string | `desc` | `asc` or `desc` |
+| `page`, `page_size` | integer | 1 / 20 | Page size 1–100 |
+
+Returns a page of `DiscrepancySummary`: `id`, `category`, `entity_type`, `organization` (`id`, `canonical_name`, `country`, `registration_identifier` or null), `notice` (`id`, `title`, `reference_number` or null), `field_name`, `severity`, `status`, `summary`, `current_values` (`a`, `b`), `evidence_count`, `detection_count`, `first_detected_at`, `last_detected_at`, `superseded_by_id`.
+
+### `GET /api/v1/discrepancies/summary`
+
+Returns `counts` (`total`, `pending`, `investigating`, `confirmed`, `rejected`, `deferred`, `resolved`), `by_category`, `by_severity`, `superseded`, `generated_at`.
+
+### `POST /api/v1/discrepancies/detect`
+
+Run deterministic detection. Optional body: `{ "organization_id": uuid, "notice_id": uuid }`; omitted or empty body scans all stored data. Both filters can be combined only by restricting each rule source: organization rules use `organization_id`, notice rules use `notice_id`.
+
+Response: `scanned_organizations`, `scanned_notices`, `created`, `updated`, `superseded`, `unchanged`, `findings_by_category`, `generated_at`, `rules`, `notes`.
+
+Rules:
+
+- Repeated detection with the same values does not create duplicates; it updates `last_detected_at` and increments `detection_count` (`unchanged`).
+- A changed value for an existing finding key creates a new pending finding and marks the earlier active one superseded.
+- Writes a `discrepancies.detected` audit row.
+- `409` if a concurrent request causes a uniqueness conflict.
+
+### `GET /api/v1/discrepancies/{discrepancy_id}`
+
+Returns `DiscrepancyDetail`: summary fields plus `detection_reason`, `rule_version`, `evidence`, `review_history`, `allowed_actions`, `status_note`, `superseded_by`.
+
+Each evidence row: `id`, `side` (`a` or `b`), `source_record_id`, `notice_version_id`, `source_document_id`, `source_document_title`, `source_name`, `source_type`, `value_text`, `excerpt`, `source_url`, `source_identifier`, `retrieved_at`, `created_at`. Review history is newest first: `id`, `reviewer_id`, `reviewer_name`, `decision`, `from_status`, `to_status`, `review_notes`, `created_at`.
+
+Responses: `200`, `404` (`Discrepancy not found`), `422` malformed UUID.
+
+### `GET /api/v1/discrepancies/{discrepancy_id}/history`
+
+Returns the review history as a JSON list (newest first), not wrapped in a page object. `404` / `422` as above.
+
+### `POST /api/v1/discrepancies/{discrepancy_id}/investigate`
+
+### `POST /api/v1/discrepancies/{discrepancy_id}/confirm`
+
+### `POST /api/v1/discrepancies/{discrepancy_id}/reject`
+
+### `POST /api/v1/discrepancies/{discrepancy_id}/defer`
+
+### `POST /api/v1/discrepancies/{discrepancy_id}/resolve`
+
+### `POST /api/v1/discrepancies/{discrepancy_id}/notes`
+
+Record a human review action in one transaction with a row lock.
+
+Request body (optional; send `{}` for an action without notes): `review_notes` (up to 4,000 characters; trimmed; blank becomes null) and optional `reviewer_id` (validated; otherwise the shared resolver uses the first active reviewer user, Idris Bello in demo data).
+
+Allowed transitions:
+
+- `pending` → `investigating`, `confirmed`, `rejected`, `deferred`
+- `investigating` → `confirmed`, `rejected`, `deferred`
+- `deferred` → `investigating`, `confirmed`, `rejected`
+- `confirmed` → `resolved`
+- `rejected` and `resolved` are final
+- `note` is allowed in any status and keeps the status unchanged
+
+Rules:
+
+- An invalid transition, a repeated identical decision, or a review on a superseded finding returns `409`.
+- Each action appends a `discrepancy_reviews` row with from/to status, decision, notes, resolved reviewer and timestamp, updates the finding status, and writes an audit row `discrepancy.<decision>` (`discrepancy.investigate`, `discrepancy.confirm`, `discrepancy.reject`, `discrepancy.defer`, `discrepancy.resolve`, `discrepancy.note`).
+- Original evidence is never changed or deleted by a review decision.
+
+Responses: `200` updated `DiscrepancyDetail`, `404` finding or reviewer not found, `409` invalid transition, duplicate decision, superseded finding, reviewer problem or concurrent conflict, `422` validation error.
+
+## Research Report endpoints (Milestone 6)
+
+All paths below start with `/api/v1/reports`. Report statuses: `draft`, `in_review`, `final`. Item types: `organization`, `procurement_notice`, `evidence`, `discrepancy`.
+
+### `GET /api/v1/reports`
+
+List reports, most recently updated first.
+
+Query parameters: `q` (case-insensitive substring over title and description), `status`, `page`, `page_size`.
+
+Returns a page of `ReportSummary`: `id`, `title`, `description`, `status`, `item_count`, `created_by_name`, `created_at`, `updated_at`.
+
+### `POST /api/v1/reports`
+
+Create an analyst report with optional selected items.
+
+Request body: `title` (required, 1–300, whitespace collapsed), optional `description` (≤5,000), `analyst_observations` (≤20,000), `findings` (≤20,000), `status` (default `draft`), `items` (≤200). Each item has `item_type`, `item_ref` (1–120) and optional `note` (≤2,000).
+
+- `organization`, `procurement_notice` and `discrepancy` items use the record UUID.
+- `evidence` items use the Evidence Explorer composite ID `type:uuid`.
+- The same `(item_type, item_ref)` cannot appear twice in one report (`422`).
+- A missing selected record returns `404`; invalid reference format or fields returns `422`.
+
+Each item stores a JSONB snapshot of its label and key facts at selection time. Report text is analyst-authored and kept separate from source facts. `created_by_id` uses the reviewer resolver (null if no active user exists).
+
+Responses: `201` `ReportDetail`. Writes `report.created`.
+
+### `GET /api/v1/reports/{report_id}`
+
+Returns `ReportDetail`: `id`, `title`, `description`, `status`, `analyst_observations`, `findings`, `created_by_id`, `created_by_name`, `created_at`, `updated_at`, `items` (`ReportItemRead`: `id`, `item_type`, `item_ref`, `item_id`, `label`, `note`, `snapshot`, `position`, `created_at`), `sections`, `limitations`, `source_references`.
+
+Sections are built on read from snapshots in this order: `summary` (Executive summary), `scope` (Scope of investigation), `organizations`, `notices`, `evidence`, `discrepancies`, `observations` (Analyst observations), `findings`, `sources` (Source references), `limitations` (Limitations and missing information). Each `ReportSection` has `key`, `title`, `kind`, `items`, `source_references` and `note`. Each source reference has `label`, `source_name`, `source_url`, `source_document_title`, `retrieved_at`, `value`; missing stored URLs stay null.
+
+Responses: `200`, `404` (`Report not found`), `422` malformed UUID.
+
+### `PATCH /api/v1/reports/{report_id}`
+
+Update report text, status or selected items. Send only fields to change: `title` (cannot be null or blank), `description`, `analyst_observations`, `findings`, `status` (cannot be null), `items` (replaces the full ordered item list; same rules as create). Source records and evidence are not changed.
+
+Responses: `200` updated `ReportDetail`, `404` report or selected record not found, `409` concurrent change or uniqueness conflict, `422` validation error. Writes `report.updated` with `changed_fields`.
+
+### `POST /api/v1/reports/{report_id}/export`
+
+Render a print-friendly, self-contained HTML document for the stored report. No request body.
+
+Response: `report_id`, `file_name`, `media_type` (`text/html`), `content` (complete HTML document with escaped text, report sections, stored source references and limitations) and `generated_at`. Missing stored URLs appear as "No stored URL"; no URL or citation is generated. Writes `report.exported`.
+
+**PDF export is not implemented.** Responses: `200`, `404`, `422` malformed UUID. No report delete endpoint exists.
+
 ## Error format
 
 Errors follow the FastAPI shape:
@@ -609,19 +898,24 @@ Common codes:
 | Code | When |
 | --- | --- |
 | `200` | Success |
-| `201` | Organization created, relationship created or relationship evidence added |
-| `404` | Organization, candidate, relationship, source record or reviewer not found |
-| `409` | Identifier conflict, duplicate relationship or duplicate evidence, candidate or relationship already decided, verification without evidence, relationship not proposed for adding evidence, no reviewer, generation conflict |
-| `422` | Invalid input, query or ID, self-link, disabled relationship type, invalid source record or evidence |
+| `201` | Organization created, relationship created, relationship evidence added, manual notice created, CSV import created, or report created |
+| `404` | Organization, candidate, relationship, source record, notice, import job, evidence, discrepancy, report or reviewer not found |
+| `409` | Identifier conflict, duplicate relationship or duplicate evidence, candidate/relationship/match already decided, verification without evidence, relationship not proposed for adding evidence, no reviewer, generation/import/report conflict, invalid or duplicate discrepancy review decision, or review on a superseded finding |
+| `422` | Invalid input, query or ID, self-link, disabled relationship type, invalid source record or evidence, invalid evidence type, invalid report item reference, or duplicate report item |
 | `503` | Database unavailable (`/health/ready`) |
 
-## Planned endpoints (later milestones)
+## Planned endpoints (Milestone 7+)
 
 Not implemented. Planned areas:
 
-- Authentication: sign-in, sign-out, current user and session.
+- Authentication: sign-in, sign-out, current user and session, plus role checks.
 - Workspace and member management.
-- Procurement notices, notice events and timeline.
-- Evidence explorer and research reports.
-- Discrepancies and reviewer decisions.
-- Audit log queries.
+- Settings and audit log queries.
+- Live source connectors, live source verification and background monitoring jobs.
+- PDF report export, plus report deletion or versioning.
+
+Not implemented limitations that apply to current endpoints:
+
+- Authentication and role-based authorization do not exist; reviewer identity falls back to the seeded reviewer Idris Bello.
+- Evidence Explorer merges up to 3,000 rows per type in memory; large-dataset performance has not been validated.
+- Source verification status is not tracked; URLs are stored values, not fetched or checked live.

@@ -3,6 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 
 import { AppShell } from '../components/layout/AppShell';
 import { EntityReviewPage } from '../features/entity-review/EntityReviewPage';
+import { EvidenceExplorerPage } from '../features/evidence/EvidenceExplorerPage';
+import { EvidenceDetailPage } from '../features/evidence/EvidenceDetailPage';
+import { DiscrepancyListPage } from '../features/discrepancies/DiscrepancyListPage';
+import { DiscrepancyDetailPage } from '../features/discrepancies/DiscrepancyDetailPage';
+import { ReportsPage } from '../features/reports/ReportsPage';
+import { ReportDetailPage } from '../features/reports/ReportDetailPage';
 import { OrganizationProcurementPage } from '../features/procurement/OrganizationProcurementPage';
 import { NoticeDetailPage } from '../features/procurement/NoticeDetailPage';
 import { NoticeSearchPage } from '../features/procurement/NoticeSearchPage';
@@ -28,6 +34,9 @@ const IMPLEMENTED_PATHS = new Set([
   '/procurement',
   '/procurement/notices',
   '/procurement/timeline',
+  '/evidence',
+  '/discrepancies',
+  '/reports',
 ]);
 
 const PENDING_PATHS = NAV_ITEMS.map((item) => item.href).filter(
@@ -48,6 +57,12 @@ export function App() {
               <Route path="/organizations/:organizationId" element={<OrganizationProfilePage />} />
               <Route path="/entity-review" element={<EntityReviewPage />} />
               <Route path="/relationships" element={<RelationshipGraphPage />} />
+              <Route path="/evidence" element={<EvidenceExplorerPage />} />
+              <Route path="/evidence/:evidenceId" element={<EvidenceDetailPage />} />
+              <Route path="/discrepancies" element={<DiscrepancyListPage />} />
+              <Route path="/discrepancies/:discrepancyId" element={<DiscrepancyDetailPage />} />
+              <Route path="/reports" element={<ReportsPage />} />
+              <Route path="/reports/:reportId" element={<ReportDetailPage />} />
             <Route path="/procurement" element={<ProcurementOverviewPage />} />
             <Route path="/procurement/overview" element={<ProcurementOverviewPage />} />
             <Route path="/procurement/notices" element={<NoticeSearchPage />} />

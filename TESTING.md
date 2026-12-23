@@ -8,13 +8,15 @@ Run from the repository root unless noted.
 
 | Check | Command | Expected |
 | --- | --- | --- |
-| Backend tests | `cd backend && ./.venv/Scripts/python.exe -m pytest` | Exit code 0; 97 passed |
-| Backend tests (macOS / Linux) | `cd backend && ./.venv/bin/python -m pytest` | Exit code 0; 97 passed |
-| Migrations | `cd backend && ./.venv/Scripts/alembic.exe upgrade head` | Exit code 0; database at revision `250b78e5c5ad` |
+| Backend tests | `cd backend && ./.venv/Scripts/python.exe -m pytest` | Exit code 0; 121 passed |
+| Backend tests (quiet) | `cd backend && ./.venv/Scripts/python.exe -m pytest -q` | Exit code 0; 121 passed |
+| Backend tests (macOS / Linux) | `cd backend && ./.venv/bin/python -m pytest` | Exit code 0; 121 passed |
+| Migrations | `cd backend && ./.venv/Scripts/alembic.exe upgrade head` | Exit code 0; database at revision `9c1f2a7b4d30` |
+| Migration status | `cd backend && ./.venv/Scripts/alembic.exe current` and `heads` | Both report `9c1f2a7b4d30 (head)` |
 | Seed demo data | `cd backend && ./.venv/Scripts/python.exe -m app.seed` | Prints created and skipped counts; safe to run twice |
 | Frontend type check and production build | `cd frontend && npm run build` | Exit code 0; Vite reports the built bundle |
 | Frontend type check only | `cd frontend && npm run typecheck` | Exit code 0 |
-| API liveness | `curl http://127.0.0.1:8010/health` | `{"status":"ok","service":"verityra-api","version":"0.5.0"}` |
+| API liveness | `curl http://127.0.0.1:8010/health` | `{"status":"ok","service":"verityra-api","version":"0.6.0"}` |
 | API readiness | `curl http://127.0.0.1:8010/health/ready` | `{"status":"ok","database":"ok"}` |
 | Compose file syntax | `docker compose config --quiet` | Exit code 0 |
 
@@ -22,26 +24,91 @@ Backend tests need PostgreSQL running on port 5434 (`docker compose up -d db`). 
 
 ## Backend test suite
 
-79 tests, grouped by file:
+121 tests, grouped by file:
 
 | File | Tests | What it covers |
 | --- | --- | --- |
-| `tests/test_health.py` | 3 | Liveness response (version 0.5.0), readiness success, database connection |
-| `tests/test_migrations.py` | 4 | Upgrade from scratch, downgrade and upgrade again, expected tables, key constraints and indexes, including relationship duplicate/self-link/shared-address ordering constraints and foreign keys |
-| `tests/test_seed.py` | 2 | Seed counts (12 organizations) and content rules (no source URLs, demo excerpts), idempotence |
+| `tests/test_health.py` | 3 | Liveness response (version 0.6.0), readiness success, database connection |
+| `tests/test_migrations.py` | 5 | Upgrade from scratch, downgrade and upgrade again, expected tables, key constraints and indexes, including relationship, procurement and Milestone 6 tables (`discrepancy_records`, `discrepancy_evidence`, `discrepancy_reviews`, `research_reports`, `research_report_items`), `source_records.extracted_fields` and foreign keys |
+| `tests/test_seed.py` | 3 | Seed counts (12 organizations) and content rules (no source URLs, demo excerpts), demo `extracted_fields` values with no invented URLs, idempotence and backfill behaviour |
 | `tests/test_organizations.py` | 20 | Create, duplicate identifier 409, validation 422, list, filters, sorting, pagination, search by name/alias/identifier/country/sector, wildcard escaping, blank query 422, detail, 404, malformed UUID 422, update and audit rows, aliases, source records and filter |
 | `tests/test_normalization.py` | 9 | Case, whitespace, punctuation, legal suffixes (`Pvt Ltd`, `Private Limited`, `Ltd`, `Limited`, `GmbH`, `B.V.`, `AB`, `PLC`, dotted forms), abbreviations, Unicode and accents, identifiers, addresses, websites; meaningful words and digits kept |
 | `tests/test_entity_matching.py` | 9 | String and token similarity, alias name comparison, identical records score 100, conflicting identifier flagged and penalized, matching identifier ignores case/punctuation, missing attributes excluded from weighting, disagreement lowers score, configurable weights and determinism, blocking keys |
-| `tests/test_entity_candidates.py` | 16 | Organization address round trip; candidate generation and blocking; repeat generation skips existing pairs; reversed and self pairs rejected by database constraints; matching identifier case; conflicting identifier highlighted; missing attributes reported; list filters, pagination, sort; summary counts; detail and explanation endpoint; accept records decision, reviewer and audit row and leaves both organizations unchanged; reject is final and keeps explanation; defer with notes then accept, history order; validation errors (404, 409, 422, notes length, reviewer); no reviewer available returns 409 |
-| `tests/test_relationships.py` | 16 | Relationship types endpoint and cautions; creation with defaulted evidence (excerpt, URL, retrieved time, document copied from stored record) and audit row; explicit evidence values; no URL, document or excerpt ever invented; invalid organization IDs, self-links and payload validation; unrelated, missing or excerpt-less source records rejected; duplicate relationship prevention (API and database constraint); database constraints for self-links and reversed shared-address rows; shared-address canonical ordering; evidence attachment, duplicate evidence 409 and evidence blocked on final relationships; missing evidence blocks creation and verification, smuggled status ignored; submit/verify/reject workflow, history order and audit rows; final statuses reject further actions; reviewer validation (unknown 404, inactive 409, none 409); list, detail, organization relationships, summary and pagination; graph overview, status/type filters, focus expansion, depth, isolated focus node and error cases; unverified relationships never appear as verified unless a reviewer verifies them with stored evidence |
+| `tests/test_entity_candidates.py` | 16 | Candidate generation and blocking; repeat generation skips existing pairs; reversed and self pairs rejected by database constraints; conflicting identifier highlighted; missing attributes reported; list filters, pagination, sort; summary counts; detail and explanation endpoint; accept/reject/defer workflow, history order, audit rows, finality and reviewer validation |
+| `tests/test_relationships.py` | 16 | Relationship types and cautions; creation with defaulted stored evidence; no URL, document or excerpt ever invented; validation and duplicate prevention; evidence attachment; submit/verify/reject workflow with history and audit rows; reviewer validation; list, detail, summary, pagination and graph queries |
+| `tests/test_procurement.py` | 18 | Manual notice creation and validation; CSV preview/import, versions and append-only events; field changes and dedupe; notice list filters, sorting and pagination; notice detail, history, versions and events; timeline; organization links and match review; monitoring summary and source capabilities; import job list/detail/errors; error handling |
+| `tests/test_evidence.py` | 6 | Evidence summary counts; listing, text search, type/source/organization/notice/date/linked-discrepancy filters and pagination; detail provenance and missing-information output; notice version/event detail; discrepancy linkage; invalid type, malformed ID and missing record errors |
+| `tests/test_discrepancies.py` | 10 | Empty detection; explainable findings with source A/B evidence and stored provenance; normalized equal values; repeat detection without duplicates; changed values creating a replacement finding and superseding the earlier one; review workflow, history order and audit rows; reject/defer paths; procurement field-change detection and duplicate prevention; list filters, sort and pagination; validation, 404, 409 and 422 errors |
+| `tests/test_reports.py` | 6 | Report creation with all four item types, sections, source references and audit row; list, search, status filter and pagination; update changes only the report and leaves source records unchanged; HTML export content; HTML escaping of unsafe text; validation errors for items, duplicates and missing records |
 
-## Milestone 4 verification record
+## Milestone 6 verification record
 
-Checked on 19 December 2026 on Windows, with the packaged Chromium preview against the Vite dev server (`127.0.0.1:5180`), the FastAPI dev server (`127.0.0.1:8010`, version 0.5.0) and PostgreSQL 17 in Docker (`verityra-db`, port 5434).
+Checked on 23 December 2026 on Windows (Git Bash), with headless Chrome driven over the Chrome DevTools Protocol against the Vite dev server (`127.0.0.1:5180`), the FastAPI dev server (`127.0.0.1:8010`, version `0.6.0`) and PostgreSQL 17 in Docker (`verityra-db`, port 5434). All checks used the live API and development database, not mocked frontend data.
 
 ### Automated results
 
-- Backend tests: `97 passed, 1 warning` in current run (`pytest`, from `backend/`). The warning is the existing Starlette `TestClient` over `httpx` deprecation notice, not from project code.
+- Backend tests: **121 passed, 1 warning** (`pytest` and `pytest -q`, from `backend/`), exit 0. The warning is the existing Starlette `TestClient` over `httpx` deprecation notice, not project code.
+- New Milestone 6 tests: **24 permanent tests** — `tests/test_evidence.py` (6), `tests/test_discrepancies.py` (10), `tests/test_reports.py` (6), `tests/test_migrations.py` (+1 M6 schema check) and `tests/test_seed.py` (+1 extracted-fields check). Temporary smoke tests were not counted.
+- Frontend type check: `npm run typecheck` exit 0.
+- Frontend production build: `npm run build` exit 0. Output: JS bundle 1,177.60 kB (329.42 kB gzip), CSS 59.64 kB (13.59 kB gzip). Vite reports only the existing large-chunk warning for the main JS bundle.
+- Migrations: `alembic current` and `alembic heads` both report `9c1f2a7b4d30 (head)`. The migration test downgrades the test database to base and upgrades to head.
+- Colour check: searching `frontend/src/features/evidence`, `frontend/src/features/discrepancies` and `frontend/src/features/reports` for raw hex colours or blue-family Tailwind utilities returned 0 matches; `tokens.css` was not changed.
+
+### API integration checks
+
+A temporary Python script exercised the live API and development database: **64 checks, 0 failed**, then the script was removed. Covered:
+
+- Evidence summary, list, search, all filters, pagination, detail, provenance, missing information, linked records, invalid ID and invalid query handling.
+- Detection created 7 demo findings (3 organization findings from seeded demo `extracted_fields` and 4 procurement field changes from earlier stored notice versions). Repeat detection created 0, refreshed 7 and left category counts unchanged.
+- Review transitions (investigate, confirm, reject, defer, resolve, notes), history order and audit rows. Duplicate confirm and invalid transitions returned 409; bad payloads returned 422; missing IDs returned 404.
+- Report create, get, list, update, item replacement/reorder, export and validation. Report updates left source organizations, notices and evidence unchanged.
+- Export HTML contained sections, source references, stored excerpt, limitations, no unsafe script, no fraud/confidence language, and only stored URLs.
+- Persistence after backend restart: report, finding, review, evidence and all 12 organizations survived. Detection after restart returned `created 0, unchanged 7, superseded 0`.
+
+### Browser checks — six Milestone 6 routes
+
+All passed with no console errors. The only failed HTTP responses were deliberate checks (duplicate confirm 409 and invalid IDs 404).
+
+- **`/evidence`**: search, evidence-type/source-type/organization/notice/date/only-linked-discrepancy filters, filter-aware empty state and clear search, pagination (Page 1 → 2 → 1 of 10), source verification limitation text, list error state with "Unavailable" header.
+- **`/evidence/:evidenceId`**: original stored excerpt, provenance metadata, missing-URL warning, linked organization, related discrepancies, other linked evidence, stored URL link and invalid-ID error state.
+- **`/discrepancies`**: repeat detection banner showed no duplicates, search/category/severity/status filters, summary cards, filter-aware empty state.
+- **`/discrepancies/:discrepancyId`**: side-by-side Source A/B values and provenance, detection reason, confirmation dialog with note preview, Escape cancels without saving, double-click confirm recorded one review (one 409 refused), confirm, resolve, note-only on confirmed, defer → investigate → confirm and reject → note paths all worked; history order and allowed actions were correct.
+- **`/reports`**: created a report with organization, notice, evidence and discrepancy items, opened it, edited title/description/observations/findings/status in the UI, verified list search and status filter, reopened from the list, checked the invalid-report error state.
+- **`/reports/:reportId`**: all report sections, source references and limitations rendered; Export HTML downloaded a file; the downloaded HTML was inspected and opened in Chrome; its title, sections, excerpt, source reference, limitations, one stored URL and "No stored URL" placeholders matched the stored data.
+
+### Responsive checks
+
+All six M6 pages were checked at **1440, 1280, 1024, 768 and 390 px** (30 combinations). At every width: `scrollWidth` equalled `innerWidth` (no horizontal overflow), 0 elements extended past the viewport and 0 clipped text was found in `main`. The mobile navigation drawer, mobile review dialog (fits and closes with Escape) and report create form at 390 px were also checked. Screenshots of all 30 viewport combinations, full-page 390 px views for all six pages, dialogs, empty/error states, the exported report and selected M1–M5 regression pages are preserved in `qa/m6-screenshots/` (61 PNG files plus `exported-report.html`). Visual inspection found no layout defects after fixes.
+
+### M1–M5 regression checks
+
+Twelve routes (`/overview`, `/organizations`, `/organizations/search?q=dunmore`, organization profile, organization procurement activity, `/entity-review`, `/relationships`, `/procurement`, `/procurement/notices`, notice detail, `/procurement/timeline`, `/procurement/import`) loaded with live data at 1440 px, matched expected content, had 0 console errors and 0 overflow. No raw hex colours or blue-family utility classes were found in the M6 feature folders. The shared design tokens were unchanged.
+
+### Bugs found and fixed during M6 QA
+
+1. Report snapshot creation failed when an evidence snapshot contained a UUID; fixed with `model_dump(mode="json")`.
+2. Replacing report items while keeping an item hit the unique constraint; fixed by deleting and flushing old items before inserting replacements.
+3. Report detail had no UI editor for title, description, observations or findings; added the Edit details form.
+4. Export could be cancelled by an immediate blob URL revoke; delayed the revoke and rechecked the download.
+5. Report detail showed duplicate Analyst observations, Findings and Limitations cards; removed duplicates.
+6. Report scope displayed a bare count and omitted selected item types; fixed the section rendering.
+7. Discrepancies and reports showed unfiltered empty-state text while filters were active; made empty states filter-aware.
+8. The list header still said "Loading" during an API error; changed to "Unavailable".
+9. Demo seed had no `extracted_fields`, so organization discrepancy detection had no demo material; added deterministic demo fields and a backfill.
+10. Footer still named Milestone 5; updated to Milestone 6.
+11. No permanent M6 backend tests existed; added the 24 tests listed above.
+
+### Demo state after verification
+
+The development database now contains 7 discrepancy findings created by the QA detection run: 3 from seeded demo records and 4 from M5 QA notice versions. All 7 are non-pending after QA review: 5 confirmed, 1 resolved, 1 rejected, with 12 review decisions. QA also left 6 research reports (18 items: 6 organization, 3 notice, 6 evidence, 3 discrepancy) and 46 Milestone 6 audit rows (`audit_logs.id` 66–111). No original organization, notice, source record, evidence row or review history was deleted. No cleanup was run; the QA inventory lists the exact records and a proposed cleanup plan for approval.
+
+## Milestone 4–5 verification record (historical)
+
+Checked on 19 December 2026 on Windows, with the packaged Chromium preview against the Vite dev server (`127.0.0.1:5180`), the FastAPI dev server (`127.0.0.1:8010`, version 0.5.0) and PostgreSQL 17 in Docker (`verityra-db`, port 5434). This record covers the Milestone 4 relationship graph checks; the test count and version shown were updated at the Milestone 5 checkpoint.
+
+### Automated results
+
+- Backend tests: `97 passed, 1 warning` at the Milestone 5 checkpoint (`pytest`, from `backend/`). The warning is the existing Starlette `TestClient` over `httpx` deprecation notice, not from project code.
 - Frontend type check: exit 0.
 - Frontend production build: exit 0. Output: JS bundle 1,088.50 kB (312.94 kB gzip), CSS 57.12 kB (13.18 kB gzip). The only build warning is the main JS chunk size (existing Recharts bundle; the only graph dependency added was `d3-force`).
 - Migrations: `alembic current` reports `250b78e5c5ad (head)`. The migration was applied to the development database without changing existing rows; the test suite downgrades the test database to base and upgrades to head.
@@ -180,19 +247,19 @@ Checked on 18 December 2026.
 - Search, notifications, profile menu, pending module pages, workspace switcher, sidebar collapse, mobile drawer, active navigation, 404, empty and error preview states were checked.
 - Recharts animations are disabled; only warning at the time was the main JS chunk size.
 
-## Not checked yet
+## Not checked yet / known limitations
 
-- No automated frontend tests (unit, component or end-to-end). Frontend checks are manual browser checks plus the TypeScript build.
-- No automated calibration or accuracy evaluation of the match score. The score is a transparent rule score, and no precision, recall or probability claims are made.
-- No authentication or role tests, because authentication is not built. Reviewer identity falls back to the seeded reviewer account.
-- The "Reject match" decision was not confirmed in the browser check; it is covered by automated API tests.
-- Entity Match Review pagination was not visibly exercised in the browser because the demo data has 2 candidates (below the 6-per-page size).
-- No large-dataset performance test for blocking, candidate generation or relationship graph queries. The graph endpoint returns all matching edges and the SVG force layout targets demo-scale graphs.
-- Relationship Graph: the reject confirmation was not completed in the browser (relationship reject is covered by automated API tests); node drag movement was not visually confirmed while the preview paused animations (selection and pan/zoom were verified); no `shared_address` relationship exists in the local demo data for a visual check of an undirected edge; mobile fit-to-view labels are very small at 390 px and pinch zoom was not tested.
-- Relationship editing, deletion and an audit-log viewer are not implemented and were not tested.
-- Keyboard-only navigation through every menu and dialog was not exhaustively tested (basic `Esc`, arrow keys and `Enter` in search and menus were).
-- Screen-reader testing was not done.
-- Safari, Firefox and real mobile devices were not tested.
+- **Automated frontend tests are not implemented** (no unit, component or end-to-end suite). Frontend checks are the TypeScript build, production build, manual browser checks and temporary browser-driven QA scripts.
+- **Authentication and role-based authorization are not implemented.** There are no authentication or role tests. Reviewer identity and report creator identity fall back to the seeded reviewer Idris Bello (or an explicit validated `reviewer_id`).
+- **PDF export is not implemented.** HTML export is the only report export format.
+- **Live source verification is not implemented.** Stored URLs are not fetched or checked; source verification status and content checksums are not tracked.
+- **Large-dataset performance has not been validated.** The Evidence Explorer merges up to 3,000 rows per type in memory, sorts and paginates in the application. The relationship graph loads all matching edges for demo-scale data. No load or performance test exists for blocking, candidate generation, evidence merge or graph queries.
+- No automated calibration or accuracy evaluation of entity match scores. Scores are transparent rule scores, and no precision, recall or probability claims are made.
+- Discrepancy detection covers stored extracted organization fields (legal name, registration identifier, address, country, website) and stored notice field-change events only. Supplier identity mismatch and cross-entity notice conflicts are not detected because no comparable stored fields exist. Country and website comparison rules have no seeded demo examples and were not exercised in browser QA.
+- Relationship Graph historical checks: reject was covered by API tests rather than completed in the old browser check; node drag movement was not visually confirmed while animations were paused; no `shared_address` relationship exists in local demo data for an undirected-edge screenshot; pinch zoom was not tested.
+- Settings, workspace administration, member management, audit-log viewer UI, report deletion/versioning and relationship editing/deletion are not implemented.
+- Keyboard-only navigation through every menu and dialog was not exhaustively tested (basic `Esc`, arrow keys and `Enter` in search/menus, form labels and focusable buttons were checked).
+- Screen-reader testing was not done. Safari, Firefox and real mobile devices were not tested. Pinch gestures were not tested.
 - Redis from `docker-compose.yml` was validated for configuration syntax only; it is not used by the app yet.
-- Docker build or deployment was not tested.
-- Frontend production build was not served with `npm run preview` in a browser; the dev server was used for browser checks.
+- Docker build or deployment was not tested. The frontend production build was not served with `npm run preview` in a browser; the dev server was used for browser and responsive checks.
+- QA-created records remain in the development database until an approved cleanup is run.

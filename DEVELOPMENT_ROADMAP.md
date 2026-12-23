@@ -10,11 +10,9 @@ Verityra is built in phases. Each milestone leaves the app in a working state. D
 | 2 | Backend foundation, database schema, Organization Intelligence API, Organization Search and Profile pages | **Done** |
 | 3 | Explainable Entity Resolution: name normalization, candidate generation with blocking, match scoring and explanations, entity_candidates and entity_reviews tables, review workflow (accept, reject, defer), Entity Match Review page | **Done** (no authentication yet; scores are rule scores, not calibrated probabilities) |
 | 4 | Relationship Intelligence Graph: relationships, relationship_evidence, relationship_reviews, configurable types, evidence requirements, relationship APIs, interactive graph page | **Done** (no authentication yet; demo relationships created through the API/UI, not seed; SVG layout for demo-scale graphs) |
-| 5 | Evidence Explorer and source ingestion | Planned |
-| 6 | Procurement Notices and Notice Timeline | Planned |
-| 7 | Discrepancy Management | Planned |
-| 8 | Research Reports | Planned |
-| 9 | Settings, workspace administration, authentication and roles, audit log | Planned |
+| 5 | Procurement Intelligence and Notice Monitoring: notices, versions, events, timeline, CSV import, organization match review | **Done** (manual entry and CSV imports only; no live source sync; QA demo notices remain in the development database) |
+| 6 | Evidence Explorer, Explainable Discrepancy Management and Research Reports (with HTML export) | **Done** (no authentication; reviewer identity falls back to seeded Idris Bello; HTML export only, no PDF; live source verification not implemented; Evidence Explorer merges up to 3,000 rows per type in memory; large-dataset performance not validated; no automated frontend tests) |
+| 7 | Settings, workspace administration, authentication and roles, audit log viewer | Planned |
 
 ## Milestone 1 — Foundation and Overview (done)
 
@@ -85,26 +83,46 @@ Delivered:
 - **Frontend:** Procurement Overview, Notice Search, Notice Detail, Notice Timeline, Import and Data Sources, and Organization-linked Procurement Activity pages.
 - **Tests:** 18 new backend tests in `tests/test_procurement.py`; full suite 97 passed.
 
-Not in Milestone 4:
+Not in Milestone 4 or 5:
 
 - No authentication or roles. Review actions are recorded under the seeded reviewer account (Idris Bello in demo data) or an explicit validated `reviewer_id` supplied to the API.
-- Seed data does not include relationships. The local development database has demo relationships created through the API and UI checks; a fresh seed starts with an empty graph.
+- No live procurement source synchronisation. Notices come from manual entry or CSV upload; source capabilities report `live_sync: false`.
 - No relationship edit or delete workflow; final review decisions cannot be changed and there is no admin override.
 - No audit log viewer UI yet.
 - No large-graph optimisation: the graph endpoint returns all matching edges, and the SVG force layout is intended for demo-scale graphs.
-- No evidence provenance from image/PDF parsing beyond stored source records; evidence URLs appear as text, not fetched or verified live.
 - No frontend automated tests. The mobile 390 px graph is readable via zoom/pan controls, but fitting all demo nodes on a 308 px canvas makes labels very small.
 - No shared-address relationship exists in the local demo data (the undirected rendering is covered by automated tests and type metadata, not by a browser screenshot).
 
-## Milestones 5–9 (planned)
+## Milestone 6 — Evidence Explorer, Discrepancy Management and Research Reports (done)
 
-The planned scope for each module is shown on its preview page in the app and defined in `frontend/src/app/navigation.ts` (`MODULE_SPECS`):
+Delivered:
 
-- **Milestone 5:** Evidence Explorer and source ingestion: source documents, excerpts, retrieval times and linked claims.
-- **Milestone 6:** Procurement Notices and Notice Timeline from recorded events, with "no record found" markers for missing stages.
-- **Milestone 7:** Discrepancy Management with side-by-side source values and resolution rationale.
-- **Milestone 8:** Research Reports with verified, candidate and unresolved labels and source references.
-- **Milestone 9:** Settings, members, roles, authentication, permitted sources and append-only audit log.
+- **Database:** migration `9c1f2a7b4d30` adds `discrepancy_records`, `discrepancy_evidence`, `discrepancy_reviews`, `research_reports` and `research_report_items`, plus the nullable `source_records.extracted_fields` JSONB column. Foreign keys protect source history (`RESTRICT` for findings/reviews, `SET NULL` for source links, `CASCADE` for report items). Existing rows are unchanged. The Evidence Explorer adds no table.
+- **Evidence Explorer:** read-only API under `/api/v1/evidence` (list, summary, detail) over seven existing provenance record types: `source_record`, `source_document`, `organization_alias`, `relationship_evidence`, `notice_version`, `notice_event` and `discrepancy`. Composite IDs use `type:uuid`. List supports text search, evidence type, source type, organization, notice, date range and `has_discrepancy`, with pagination. Detail shows stored original content, provenance metadata, explicit missing-information labels, related discrepancies and other related evidence. Each type is capped at 3,000 rows and merged in memory. Frontend `/evidence` and `/evidence/:evidenceId` pages include summary cards, filter-aware empty state, pagination and error states.
+- **Explainable discrepancy detection:** deterministic `rules_v1` compares stored `source_records.extracted_fields` values across an organization's source records (legal name, registration identifier, address, country, website) and reads append-only procurement notice `FIELD_CHANGED` events with stored notice versions. Findings keep `match_key`, unique `fingerprint`, compared values, rule explanation, severity, and side A/B evidence linked to source records or notice versions (excerpt, stored URL, identifier, retrieval time, document). Repeated detection with the same values does not duplicate; a changed value creates a new finding and marks the earlier one superseded. No confidence score or misconduct claim is produced. Supplier identity mismatch and cross-entity notice conflicts are not detected because no comparable stored fields exist.
+- **Discrepancy review workflow:** `pending`, `investigating`, `confirmed`, `rejected`, `deferred` and `resolved` states with `investigate`, `confirm`, `reject`, `defer`, `resolve` and `note` decisions. Confirmed can be resolved; rejected and resolved accept notes only; deferred can be investigated, confirmed or rejected. Rows are locked, reviews are append-only, invalid/duplicate actions return 409, and history and audit rows are recorded (`discrepancies.detected`, `discrepancy.*`). Frontend `/discrepancies` and `/discrepancies/:discrepancyId` pages provide summary cards, Run detection, repeat-detection banner, filters, side-by-side comparison, review actions with confirmation dialog, notes, history and error/empty states.
+- **Research reports:** API under `/api/v1/reports` (list, create, detail, update, HTML export). Reports store analyst text separately from snapshots of four item types: organization, procurement notice, evidence and discrepancy (up to 200 items). Sections are built on read (executive summary, scope, organizations, notices, evidence, discrepancies, observations, findings, source references, limitations). Every source reference uses stored metadata only. Frontend `/reports` and `/reports/:reportId` pages provide the create form with all item types, report list search/filter, detail view, Edit details form, status selector, Items list, Export HTML download, and loading/empty/error states. HTML export is self-contained and escaped; **PDF export is not implemented**.
+- **Seed:** 5 demo source records receive deterministic `extracted_fields`; the seed backfills existing demo records without changing original excerpts, URLs or retrieval times. Seeding still does not create findings or reports. Running detection on a fresh seeded database creates 3 organization findings.
+- **Tests and QA:** 24 new permanent backend tests (`test_evidence.py` 6, `test_discrepancies.py` 10, `test_reports.py` 6, migration +1, seed +1); full suite **121 passed**. API integration **64/64 checks** passed. All six M6 browser routes passed; responsive checks passed for 6 pages × 5 widths (1440, 1280, 1024, 768, 390); M1–M5 regression passed on 12 routes; typecheck and production build passed. QA screenshots are in `qa/m6-screenshots/`.
+- **Documentation:** README, architecture, API specification, database schema, testing and roadmap updated for Milestone 6.
+
+Not in Milestone 6:
+
+- **Authentication and role-based authorization are not implemented.** Reviewer identity falls back to the seeded reviewer Idris Bello; report creator uses the same resolver.
+- **PDF export is not implemented.** HTML export is available.
+- **Live source verification is not implemented.** Stored URLs are not fetched or checked; source verification status and content checksums are not tracked.
+- **Large-dataset performance has not been validated.** The Evidence Explorer merges up to 3,000 rows per type in memory; the relationship graph loads all matching edges for demo-scale data.
+- **Automated frontend tests are not implemented.** Frontend verification uses TypeScript/build plus browser-driven and manual QA.
+- No report delete/versioning, no audit-log viewer UI, and no admin override for final findings. No notification or scheduled detection job; detection runs on demand.
+- Country and website organization rules have no seeded demo examples and were not exercised in browser QA.
+- QA-created findings, review decisions, reports and audit rows remain in the development database until an approved cleanup is run.
+
+## Milestone 7+ (planned)
+
+The planned scope is shown on pending preview pages in the app and defined in `frontend/src/app/navigation.ts` (`MODULE_SPECS`):
+
+- **Milestone 7 — Settings, workspace administration, authentication and roles:** sign-in, sessions, role checks (analyst, reviewer, admin), workspace-scoped access, real actor identity on audit rows and reviews, permitted sources, member management and an append-only audit log viewer.
+- **Later work:** live external source connections and verification, PDF report export, report versioning/deletion, database-backed Evidence Explorer for large datasets, relationship graph scaling, scheduled monitoring jobs, and automated frontend tests.
 
 ## Standing principles
 

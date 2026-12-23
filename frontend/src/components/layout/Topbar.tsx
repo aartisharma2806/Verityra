@@ -13,6 +13,12 @@ interface TopbarProps {
 
 function getPageTitle(pathname: string): string {
   if (pathname === '/procurement' || pathname === '/procurement/overview') return 'Procurement Overview';
+  if (pathname === '/evidence') return 'Evidence Explorer';
+  if (/^\/evidence\/.+/.test(pathname)) return 'Evidence Detail';
+  if (pathname === '/discrepancies') return 'Discrepancy Management';
+  if (/^\/discrepancies\/.+/.test(pathname)) return 'Discrepancy Detail';
+  if (pathname === '/reports') return 'Research Reports';
+  if (/^\/reports\/.+/.test(pathname)) return 'Report Detail';
   if (pathname === '/procurement/import') return 'Import and Data Sources';
   if (/^\/procurement\/notices\/[^/]+$/.test(pathname)) return 'Notice Detail';
   if (/^\/organizations\/[^/]+\/procurement$/.test(pathname)) return 'Organization Procurement Activity';
