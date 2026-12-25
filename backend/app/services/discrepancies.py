@@ -30,6 +30,7 @@ from app.models.discrepancy import (
 )
 from app.models.evidence import SourceRecord
 from app.models.organization import Organization
+from app.models.user import User
 from app.models.procurement import (
     NoticeEventType,
     ProcurementNotice,
@@ -840,6 +841,7 @@ def decide_discrepancy(
     *,
     review_notes: str | None = None,
     reviewer_id: uuid.UUID | None = None,
+    actor: User | None = None,
 ) -> DiscrepancyDetail:
     record = db.scalars(
         select(DiscrepancyRecord)
@@ -884,7 +886,7 @@ def decide_discrepancy(
             detail="This review action was already recorded. Reload the finding before trying again.",
         )
 
-    reviewer = resolve_reviewer(db, reviewer_id)
+    reviewer = resolve_reviewer(db, reviewer_id, actor=actor)
     review = DiscrepancyReview(
         discrepancy_id=record.id,
         reviewer_id=reviewer.id,

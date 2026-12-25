@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from alembic import command
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect, text
+from sqlalchemy import Engine, create_engine, inspect, text
+from sqlalchemy.engine import make_url
 
 from tests.conftest import alembic_config
 
@@ -34,6 +36,9 @@ EXPECTED_TABLES = {
     "discrepancy_reviews",
     "research_reports",
     "research_report_items",
+    "auth_sessions",
+    "email_verification_tokens",
+    "password_reset_tokens",
 }
 
 
@@ -180,3 +185,86 @@ def test_relationship_constraints_and_foreign_keys(migrated_engine):
     assert review_fk_map["relationship_id"]["referred_table"] == "relationships"
     assert review_fk_map["reviewer_id"]["referred_table"] == "users"
     assert all(fk["options"].get("ondelete") == "RESTRICT" for fk in review_fks)
+
+
+def test_auth_columns_tables_and_constraints(migrated_engine):
+    with migrated_engine.connect() as connection:
+        inspector = inspect(connection)
+        user_columns = {column["name"] for column in inspector.get_columns("users")}
+        session_columns = {column["name"] for column in inspector.get_columns("auth_sessions")}
+        session_uniques = inspector.get_unique_constraints("auth_sessions")
+        session_fks = inspector.get_foreign_keys("auth_sessions")
+        session_checks = {
+            item["name"] for item in inspector.get_check_constraints("auth_sessions")
+        }
+        verification_checks = {
+            item["name"] for item in inspector.get_check_constraints("email_verification_tokens")
+        }
+        reset_checks = {
+            item["name"] for item in inspector.get_check_constraints("password_reset_tokens")
+        }
+
+    assert {"password_hash", "email_verified_at", "last_login_at"} <= user_columns
+    assert {"refresh_token_hash", "expires_at", "revoked_at", "last_used_at"} <= session_columns
+    assert any(
+        constraint["column_names"] == ["refresh_token_hash"] for constraint in session_uniques
+    )
+    assert session_fks[0]["referred_table"] == "users"
+    assert session_fks[0]["options"].get("ondelete") == "CASCADE"
+    assert "ck_auth_sessions_hash_length" in session_checks
+    assert "ck_email_verification_hash_length" in verification_checks
+    assert "ck_password_reset_hash_length" in reset_checks
+
+
+def test_auth_migration_upgrade_and_downgrade_round_trip(test_database_url):
+    """Apply the full chain, step back one revision, and apply it again."""
+    url = make_url(test_database_url)
+    scratch_name = f"{url.database}_auth_roundtrip"
+    connection_args = {
+        "host": url.host,
+        "port": url.port or 5432,
+        "user": url.username,
+        "password": url.password,
+    }
+    import psycopg
+
+    admin = psycopg.connect(dbname="postgres", autocommit=True, **connection_args)
+    try:
+        with admin.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (scratch_name,))
+            if cursor.fetchone() is not None:
+                cursor.execute(f'DROP DATABASE "{scratch_name}"')
+            cursor.execute(f'CREATE DATABASE "{scratch_name}"')
+    finally:
+        admin.close()
+
+    scratch_url = url.set(database=scratch_name).render_as_string(hide_password=False)
+    config = alembic_config(scratch_url)
+    engine: Engine = create_engine(scratch_url)
+    try:
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert "auth_sessions" in inspect(connection).get_table_names()
+            assert "password_hash" in {
+                column["name"] for column in inspect(connection).get_columns("users")
+            }
+
+        command.downgrade(config, "9c1f2a7b4d30")
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            assert "auth_sessions" not in inspector.get_table_names()
+            assert "password_hash" not in {
+                column["name"] for column in inspector.get_columns("users")
+            }
+
+        command.upgrade(config, "head")
+        with engine.connect() as connection:
+            assert "password_reset_tokens" in inspect(connection).get_table_names()
+    finally:
+        engine.dispose()
+        admin = psycopg.connect(dbname="postgres", autocommit=True, **connection_args)
+        try:
+            with admin.cursor() as cursor:
+                cursor.execute(f'DROP DATABASE IF EXISTS "{scratch_name}" WITH (FORCE)')
+        finally:
+            admin.close()

@@ -33,6 +33,27 @@ class Settings(BaseSettings):
     default_page_size: int = 20
     max_page_size: int = 100
 
+    # Authentication. Shared deployments must set JWT_SECRET; development uses
+    # a fixed local value. Tokens are signed with HS256.
+    jwt_secret: str = ""
+    jwt_issuer: str = "verityra-api"
+    jwt_audience: str = "verityra-web"
+    auth_access_token_minutes: int = 15
+    auth_refresh_token_days: int = 7
+    auth_password_reset_minutes: int = 30
+    auth_email_verification_hours: int = 24
+    auth_require_email_verification: bool = False
+    auth_cookie_name: str = "verityra_refresh"
+    auth_cookie_secure: bool = False
+    auth_email_provider: str = "console"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_use_tls: bool = True
+    frontend_base_url: str = "http://127.0.0.1:5180"
+
     # Entity resolution scoring. Weights are transparent rule weights, not probabilities.
     match_threshold: int = 55
     match_weight_name: float = 50.0
@@ -59,6 +80,65 @@ class Settings(BaseSettings):
     procurement_new_window_days: int = 7
     procurement_closing_soon_days: int = 7
     procurement_recently_closed_days: int = 30
+
+    @property
+    def auth_secret(self) -> str:
+        """Signing key. Development gets a fixed local value, nothing more."""
+        secret = self.jwt_secret.strip()
+        if secret:
+            return secret
+        if self.app_env.strip().lower() in {"production", "staging"}:
+            raise RuntimeError(
+                "JWT_SECRET must be set when APP_ENV is production or staging."
+            )
+        return "dev-only-insecure-jwt-secret-change-me"
+
+    def validate_runtime_security(self) -> None:
+        """Reject unsafe auth settings before serving production traffic."""
+        if self.app_env.strip().lower() not in {"production", "staging"}:
+            return
+
+        secret = self.jwt_secret.strip()
+        weak_secrets = {
+            "",
+            "change-me-local-only",
+            "dev-only-insecure-jwt-secret-change-me",
+            "changeme",
+            "change-me",
+            "secret",
+            "password",
+        }
+        lowered = secret.lower()
+        weak_markers = ("secret", "password", "changeme", "change-me", "default", "local-only", "dev-only")
+        if (
+            len(secret) < 32
+            or len(set(secret)) < 10
+            or lowered in weak_secrets
+            or any(marker in lowered for marker in weak_markers)
+        ):
+            raise RuntimeError(
+                "JWT_SECRET must be a strong value of at least 32 characters in production."
+            )
+        if not self.auth_cookie_secure:
+            raise RuntimeError("AUTH_COOKIE_SECURE must be true in production.")
+        if not self.auth_require_email_verification:
+            raise RuntimeError(
+                "AUTH_REQUIRE_EMAIL_VERIFICATION must be true in production."
+            )
+        provider = self.auth_email_provider.strip().lower()
+        if provider in {"", "console"}:
+            raise RuntimeError(
+                "AUTH_EMAIL_PROVIDER must be a real email provider in production. "
+                "The console sender is not allowed."
+            )
+        if provider != "smtp":
+            raise RuntimeError(
+                "Unsupported AUTH_EMAIL_PROVIDER. Set it to smtp and configure the SMTP settings."
+            )
+        if not self.smtp_host.strip() or not self.smtp_from_email.strip():
+            raise RuntimeError(
+                "SMTP_HOST and SMTP_FROM_EMAIL must be set in production."
+            )
 
     @property
     def relationship_enabled_type_list(self) -> list[str]:

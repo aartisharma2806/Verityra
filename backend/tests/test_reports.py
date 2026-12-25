@@ -21,7 +21,7 @@ PROCUREMENT_BASE = "/api/v1/procurement"
 MISSING_ID = "00000000-0000-0000-0000-000000000000"
 
 
-def _create_org(client, name: str, **overrides) -> dict:
+def _create_org(auth_client, name: str, **overrides) -> dict:
     payload = {
         "canonical_name": name,
         "registration_identifier": f"RPT-{uuid.uuid4().hex[:10].upper()}",
@@ -29,7 +29,7 @@ def _create_org(client, name: str, **overrides) -> dict:
         "sector": "Testing",
     }
     payload.update(overrides)
-    response = client.post(ORG_BASE, json=payload)
+    response = auth_client.post(ORG_BASE, json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -41,10 +41,10 @@ def _create_reviewer(db_session: Session) -> User:
     return user
 
 
-def _fixture(client, db_session: Session) -> dict:
+def _fixture(auth_client, db_session: Session) -> dict:
     _create_reviewer(db_session)
-    org = _create_org(client, "Report Fixture Org")
-    notice_response = client.post(
+    org = _create_org(auth_client, "Report Fixture Org")
+    notice_response = auth_client.post(
         f"{PROCUREMENT_BASE}/notices",
         json={
             "title": "Report fixture notice",
@@ -92,9 +92,9 @@ def _fixture(client, db_session: Session) -> dict:
     db_session.add(second)
     db_session.commit()
 
-    detection = client.post("/api/v1/discrepancies/detect", json={"organization_id": org["id"]})
+    detection = auth_client.post("/api/v1/discrepancies/detect", json={"organization_id": org["id"]})
     assert detection.status_code == 200, detection.text
-    discrepancy = client.get(
+    discrepancy = auth_client.get(
         "/api/v1/discrepancies",
         params={"organization_id": org["id"], "category": "organization_name_inconsistency"},
     ).json()["items"][0]
@@ -109,7 +109,7 @@ def _fixture(client, db_session: Session) -> dict:
     }
 
 
-def _create_full_report(client, data: dict) -> dict:
+def _create_full_report(auth_client, data: dict) -> dict:
     payload = {
         "title": "Report Fixture Org — source review",
         "description": "Review of stored records for Report Fixture Org.",
@@ -127,18 +127,18 @@ def _create_full_report(client, data: dict) -> dict:
             },
         ],
     }
-    response = client.post(BASE, json=payload)
+    response = auth_client.post(BASE, json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
 
-def test_create_report_with_all_item_types_and_source_references(client, db_session: Session):
-    data = _fixture(client, db_session)
-    report = _create_full_report(client, data)
+def test_create_report_with_all_item_types_and_source_references(auth_client, db_session: Session):
+    data = _fixture(auth_client, db_session)
+    report = _create_full_report(auth_client, data)
 
     assert report["title"] == "Report Fixture Org — source review"
     assert report["status"] == "draft"
-    assert report["created_by_name"] == "Report Analyst"
+    assert report["created_by_name"] == auth_client.get("/api/v1/auth/me").json()["full_name"]
     assert len(report["items"]) == 4
     assert [item["item_type"] for item in report["items"]] == [
         "organization",
@@ -210,45 +210,45 @@ def test_create_report_with_all_item_types_and_source_references(client, db_sess
     assert audit[0].entity_id == uuid.UUID(report["id"])
 
 
-def test_get_list_filter_and_pagination_reports(client, db_session: Session):
-    data = _fixture(client, db_session)
-    first = _create_full_report(client, data)
-    second_response = client.post(
+def test_get_list_filter_and_pagination_reports(auth_client, db_session: Session):
+    data = _fixture(auth_client, db_session)
+    first = _create_full_report(auth_client, data)
+    second_response = auth_client.post(
         BASE,
         json={"title": "Second report", "description": "Second description", "status": "final"},
     )
     assert second_response.status_code == 201
     second = second_response.json()
 
-    fetched = client.get(f"{BASE}/{first['id']}")
+    fetched = auth_client.get(f"{BASE}/{first['id']}")
     assert fetched.status_code == 200
     assert fetched.json()["title"] == first["title"]
 
-    listing = client.get(BASE, params={"page_size": 50}).json()
+    listing = auth_client.get(BASE, params={"page_size": 50}).json()
     assert listing["total"] == 2
     assert {item["id"] for item in listing["items"]} == {first["id"], second["id"]}
     assert next(item for item in listing["items"] if item["id"] == first["id"])["item_count"] == 4
     assert next(item for item in listing["items"] if item["id"] == second["id"])["item_count"] == 0
 
-    by_status = client.get(BASE, params={"status": "final"}).json()
+    by_status = auth_client.get(BASE, params={"status": "final"}).json()
     assert by_status["total"] == 1
     assert by_status["items"][0]["id"] == second["id"]
 
-    by_search = client.get(BASE, params={"q": "Second description"}).json()
+    by_search = auth_client.get(BASE, params={"q": "Second description"}).json()
     assert by_search["total"] == 1
 
-    page = client.get(BASE, params={"page": 1, "page_size": 1}).json()
+    page = auth_client.get(BASE, params={"page": 1, "page_size": 1}).json()
     assert page["pages"] == 2
     assert page["has_next"] is True
     assert len(page["items"]) == 1
 
-    assert client.get(BASE, params={"status": "bogus"}).status_code == 422
-    assert client.get(BASE, params={"page": 0}).status_code == 422
+    assert auth_client.get(BASE, params={"status": "bogus"}).status_code == 422
+    assert auth_client.get(BASE, params={"page": 0}).status_code == 422
 
 
-def test_update_report_changes_only_report_and_keeps_source_records(client, db_session: Session):
-    data = _fixture(client, db_session)
-    report = _create_full_report(client, data)
+def test_update_report_changes_only_report_and_keeps_source_records(auth_client, db_session: Session):
+    data = _fixture(auth_client, db_session)
+    report = _create_full_report(auth_client, data)
 
     def counts() -> tuple[int, int, int, int, int]:
         return (
@@ -260,12 +260,12 @@ def test_update_report_changes_only_report_and_keeps_source_records(client, db_s
         )
 
     before_counts = counts()
-    org_before = client.get(f"{ORG_BASE}/{data['org']['id']}").json()
-    notice_before = client.get(f"{PROCUREMENT_BASE}/notices/{data['notice']['id']}").json()
-    evidence_before = client.get(f"/api/v1/evidence/summary").json()
-    discrepancy_before = client.get(f"/api/v1/discrepancies/{data['discrepancy']['id']}").json()
+    org_before = auth_client.get(f"{ORG_BASE}/{data['org']['id']}").json()
+    notice_before = auth_client.get(f"{PROCUREMENT_BASE}/notices/{data['notice']['id']}").json()
+    evidence_before = auth_client.get(f"/api/v1/evidence/summary").json()
+    discrepancy_before = auth_client.get(f"/api/v1/discrepancies/{data['discrepancy']['id']}").json()
 
-    update = client.patch(
+    update = auth_client.patch(
         f"{BASE}/{report['id']}",
         json={
             "title": "Updated report title",
@@ -292,23 +292,23 @@ def test_update_report_changes_only_report_and_keeps_source_records(client, db_s
     assert updated["items"][1]["position"] == 1
     assert updated["items"][0]["note"] == "Kept."
 
-    partial = client.patch(f"{BASE}/{report['id']}", json={"description": None})
+    partial = auth_client.patch(f"{BASE}/{report['id']}", json={"description": None})
     assert partial.status_code == 200, partial.text
     assert partial.json()["description"] is None
     assert partial.json()["title"] == "Updated report title"
     assert partial.json()["status"] == "final"
     assert len(partial.json()["items"]) == 2
 
-    reopened = client.get(f"{BASE}/{report['id']}").json()
+    reopened = auth_client.get(f"{BASE}/{report['id']}").json()
     assert reopened["title"] == "Updated report title"
     assert reopened["analyst_observations"] == "Updated observations"
 
     assert counts() == before_counts
     assert db_session.scalar(select(func.count()).select_from(ResearchReportItem)) == 2
-    assert client.get(f"{ORG_BASE}/{data['org']['id']}").json() == org_before
-    assert client.get(f"{PROCUREMENT_BASE}/notices/{data['notice']['id']}").json() == notice_before
-    assert client.get("/api/v1/evidence/summary").json()["counts_by_type"] == evidence_before["counts_by_type"]
-    assert client.get(f"/api/v1/discrepancies/{data['discrepancy']['id']}").json() == discrepancy_before
+    assert auth_client.get(f"{ORG_BASE}/{data['org']['id']}").json() == org_before
+    assert auth_client.get(f"{PROCUREMENT_BASE}/notices/{data['notice']['id']}").json() == notice_before
+    assert auth_client.get("/api/v1/evidence/summary").json()["counts_by_type"] == evidence_before["counts_by_type"]
+    assert auth_client.get(f"/api/v1/discrepancies/{data['discrepancy']['id']}").json() == discrepancy_before
 
     audit_actions = [
         row.action
@@ -320,11 +320,11 @@ def test_update_report_changes_only_report_and_keeps_source_records(client, db_s
     assert "report.created" in audit_actions
 
 
-def test_export_report_html_preserves_sources_and_escapes_text(client, db_session: Session):
-    data = _fixture(client, db_session)
-    report = _create_full_report(client, data)
+def test_export_report_html_preserves_sources_and_escapes_text(auth_client, db_session: Session):
+    data = _fixture(auth_client, db_session)
+    report = _create_full_report(auth_client, data)
 
-    response = client.post(f"{BASE}/{report['id']}/export")
+    response = auth_client.post(f"{BASE}/{report['id']}/export")
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["report_id"] == report["id"]
@@ -358,9 +358,9 @@ def test_export_report_html_preserves_sources_and_escapes_text(client, db_sessio
     assert audit[0].entity_id == uuid.UUID(report["id"])
 
 
-def test_export_escapes_unsafe_analyst_text(client, db_session: Session):
+def test_export_escapes_unsafe_analyst_text(auth_client, db_session: Session):
     _create_reviewer(db_session)
-    response = client.post(
+    response = auth_client.post(
         BASE,
         json={
             "title": '<script>alert("x")</script> & report',
@@ -370,7 +370,7 @@ def test_export_escapes_unsafe_analyst_text(client, db_session: Session):
     )
     assert response.status_code == 201, response.text
     report = response.json()
-    exported = client.post(f"{BASE}/{report['id']}/export").json()
+    exported = auth_client.post(f"{BASE}/{report['id']}/export").json()
     content = exported["content"]
     assert "<script>alert" not in content
     assert "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; report" in content
@@ -382,46 +382,46 @@ def test_export_escapes_unsafe_analyst_text(client, db_session: Session):
     assert exported["file_name"].endswith(".html")
 
 
-def test_report_validation_errors(client, db_session: Session):
-    data = _fixture(client, db_session)
-    report = _create_full_report(client, data)
+def test_report_validation_errors(auth_client, db_session: Session):
+    data = _fixture(auth_client, db_session)
+    report = _create_full_report(auth_client, data)
 
-    assert client.get(f"{BASE}/{MISSING_ID}").status_code == 404
-    assert client.patch(f"{BASE}/{MISSING_ID}", json={"title": "Missing"}).status_code == 404
-    assert client.post(f"{BASE}/{MISSING_ID}/export").status_code == 404
-    assert client.get(f"{BASE}/not-a-uuid").status_code == 422
+    assert auth_client.get(f"{BASE}/{MISSING_ID}").status_code == 404
+    assert auth_client.patch(f"{BASE}/{MISSING_ID}", json={"title": "Missing"}).status_code == 404
+    assert auth_client.post(f"{BASE}/{MISSING_ID}/export").status_code == 404
+    assert auth_client.get(f"{BASE}/not-a-uuid").status_code == 422
 
-    assert client.post(BASE, json={"title": "   "}).status_code == 422
-    assert client.post(BASE, json={"title": "x" * 301}).status_code == 422
-    assert client.post(BASE, json={"title": "Bad status", "status": "published"}).status_code == 422
-    assert client.post(BASE, json={"title": "Too many items", "items": [{"item_type": "organization", "item_ref": data["org"]["id"]}] * 201}).status_code == 422
+    assert auth_client.post(BASE, json={"title": "   "}).status_code == 422
+    assert auth_client.post(BASE, json={"title": "x" * 301}).status_code == 422
+    assert auth_client.post(BASE, json={"title": "Bad status", "status": "published"}).status_code == 422
+    assert auth_client.post(BASE, json={"title": "Too many items", "items": [{"item_type": "organization", "item_ref": data["org"]["id"]}] * 201}).status_code == 422
 
-    missing_org = client.post(
+    missing_org = auth_client.post(
         BASE, json={"title": "Missing org", "items": [{"item_type": "organization", "item_ref": MISSING_ID}]}
     )
     assert missing_org.status_code == 404
-    bad_org_ref = client.post(
+    bad_org_ref = auth_client.post(
         BASE, json={"title": "Bad org ref", "items": [{"item_type": "organization", "item_ref": "not-a-uuid"}]}
     )
     assert bad_org_ref.status_code == 422
-    missing_notice = client.post(
+    missing_notice = auth_client.post(
         BASE, json={"title": "Missing notice", "items": [{"item_type": "procurement_notice", "item_ref": MISSING_ID}]}
     )
     assert missing_notice.status_code == 404
-    missing_evidence = client.post(
+    missing_evidence = auth_client.post(
         BASE, json={"title": "Missing evidence", "items": [{"item_type": "evidence", "item_ref": f"source_record:{MISSING_ID}"}]}
     )
     assert missing_evidence.status_code == 404
-    missing_discrepancy = client.post(
+    missing_discrepancy = auth_client.post(
         BASE, json={"title": "Missing discrepancy", "items": [{"item_type": "discrepancy", "item_ref": MISSING_ID}]}
     )
     assert missing_discrepancy.status_code == 404
-    unknown_type = client.post(
+    unknown_type = auth_client.post(
         BASE, json={"title": "Bad type", "items": [{"item_type": "relationship", "item_ref": "x"}]}
     )
     assert unknown_type.status_code == 422
 
-    duplicate = client.patch(
+    duplicate = auth_client.patch(
         f"{BASE}/{report['id']}",
         json={
             "items": [
@@ -431,11 +431,11 @@ def test_report_validation_errors(client, db_session: Session):
         },
     )
     assert duplicate.status_code == 422
-    assert client.patch(f"{BASE}/{report['id']}", json={"title": None}).status_code == 422
-    assert client.patch(f"{BASE}/{report['id']}", json={"status": None}).status_code == 422
-    assert client.patch(f"{BASE}/{report['id']}", json={"title": "  "}).status_code == 422
-    assert client.patch(f"{BASE}/{report['id']}", json={"findings": "x" * 20001}).status_code == 422
+    assert auth_client.patch(f"{BASE}/{report['id']}", json={"title": None}).status_code == 422
+    assert auth_client.patch(f"{BASE}/{report['id']}", json={"status": None}).status_code == 422
+    assert auth_client.patch(f"{BASE}/{report['id']}", json={"title": "  "}).status_code == 422
+    assert auth_client.patch(f"{BASE}/{report['id']}", json={"findings": "x" * 20001}).status_code == 422
 
     # Failed update must not change the stored report items.
-    unchanged = client.get(f"{BASE}/{report['id']}").json()
+    unchanged = auth_client.get(f"{BASE}/{report['id']}").json()
     assert len(unchanged["items"]) == 4

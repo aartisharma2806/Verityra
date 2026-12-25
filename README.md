@@ -2,7 +2,7 @@
 
 Verityra is an evidence-provenance and public supplier intelligence platform for research analysts. It links organizations, public procurement notices, review decisions and source evidence, and it keeps a traceable source for every claim.
 
-> **Milestone 6 status:** adds the Evidence Explorer, explainable discrepancy detection and review workflow, and research reports with HTML export. The backend (version 0.6.0) stores findings, review decisions and report snapshots in PostgreSQL through a versioned API. The frontend has Evidence Explorer and detail pages, Discrepancy Management and detail pages, and Research Reports and detail pages. Procurement Intelligence (Milestone 5) is also implemented. Authentication and role-based authorization are not built yet.
+> **Milestone 6 status:** adds the Evidence Explorer, explainable discrepancy detection and review workflow, and research reports with HTML export. The backend (version 0.7.1) stores findings, review decisions and report snapshots in PostgreSQL through a versioned API. The frontend has Evidence Explorer and detail pages, Discrepancy Management and detail pages, and Research Reports and detail pages. Procurement Intelligence (Milestone 5) is also implemented. Authentication (M7.1) is implemented: sign-in, sessions, protected API routes and email verification/password reset (development console sender).
 
 ## Stack
 
@@ -187,7 +187,7 @@ Production builds ignore these parameters.
 
 - Royal-purple design system from one token file (`frontend/src/styles/tokens.css`).
 - Responsive app shell: collapsible sidebar, mobile navigation drawer, top bar, breadcrumb, global search (`Ctrl+K`).
-- Backend health check `GET /health` and database readiness check `GET /health/ready` (API version `0.6.0`).
+- Backend health check `GET /health` and database readiness check `GET /health/ready` (API version `0.7.1`).
 - Database schema with 25 tables, constraints, indexes and timestamps, managed by Alembic (latest migration `9c1f2a7b4d30`).
 - **Organization Intelligence (M2):** organization API, search, directory and profile pages, aliases, source records and optional address.
 - **Explainable Entity Resolution (M3):** name normalization, blocking-based candidate generation, transparent weighted rule score with signals, conflicts and missing information, Entity Match Review page with accept/reject/defer confirmation dialogs, notes and history. Review decisions never merge or delete organizations.
@@ -217,8 +217,9 @@ Production builds ignore these parameters.
 
 ## Limitations
 
-- **Authentication and role-based authorization are not implemented.** All API endpoints are open on localhost, and workspaces are not enforced.
-- **Reviewer identity falls back to the seeded reviewer Idris Bello** (first active reviewer user) when no explicit validated `reviewer_id` is supplied. Report creators use the same resolver.
+- **Workspace isolation and role-based authorization are not implemented.** Authentication protects every business endpoint, but business queries are still global. Registration creates a private, empty workspace and makes the new user its admin; this does not yet prevent access to records created in other workspaces. Workspace isolation arrives in M7.2.
+- **Reviewer identity comes from the signed-in user.** Review endpoints reject a `reviewer_id` that does not match the authenticated account. Report creators also use the authenticated user.
+- **Production email delivery requires SMTP configuration.** Development uses a console sender that logs verification and reset links. Production rejects the console sender and placeholder security settings at startup.
 - **PDF export is not implemented.** HTML export is available.
 - **Live source verification is not implemented.** Evidence is limited to stored records, imported files and stored URLs; URLs are not fetched or checked.
 - **Large-dataset performance has not been validated.** The Evidence Explorer merges up to 3,000 rows per type in memory, sorts and paginates the merged list in the application, and the relationship graph loads all matching edges for demo-scale data.

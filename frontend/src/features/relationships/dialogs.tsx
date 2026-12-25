@@ -886,8 +886,7 @@ export function RelationshipActionDialog({
           ) : null}
 
           <p className="mt-3 text-[11px] leading-4 text-muted">
-            Authentication is not built yet. Actions are recorded under the seeded reviewer account
-            (Idris Bello).
+            Actions are recorded under your signed-in account.
           </p>
 
           <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

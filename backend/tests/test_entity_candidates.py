@@ -22,7 +22,7 @@ def _identifier() -> str:
     return f"TEST-{uuid.uuid4().hex[:10].upper()}"
 
 
-def _create_org(client, **overrides) -> dict:
+def _create_org(auth_client, **overrides) -> dict:
     payload = {
         "canonical_name": "Test Organization",
         "registration_identifier": _identifier(),
@@ -30,7 +30,7 @@ def _create_org(client, **overrides) -> dict:
         "country": "Norway",
     }
     payload.update(overrides)
-    response = client.post(ORGS, json=payload)
+    response = auth_client.post(ORGS, json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -42,8 +42,8 @@ def _create_reviewer(db_session: Session, full_name: str = "Rita Reviewer") -> U
     return user
 
 
-def _generate(client) -> dict:
-    response = client.post(f"{BASE}/generate")
+def _generate(auth_client) -> dict:
+    response = auth_client.post(f"{BASE}/generate")
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -51,31 +51,31 @@ def _generate(client) -> dict:
 # --------------------------------------------------------------------------- normalization exposure
 
 
-def test_organization_address_round_trip(client):
-    created = _create_org(client, canonical_name="Address Test Org", address="  12 High Street, Oslo  ")
+def test_organization_address_round_trip(auth_client):
+    created = _create_org(auth_client, canonical_name="Address Test Org", address="  12 High Street, Oslo  ")
     assert created["address"] == "12 High Street, Oslo"
 
-    updated = client.patch(f"{ORGS}/{created['id']}", json={"address": "14 High Street, Oslo"})
+    updated = auth_client.patch(f"{ORGS}/{created['id']}", json={"address": "14 High Street, Oslo"})
     assert updated.status_code == 200
     assert updated.json()["address"] == "14 High Street, Oslo"
 
-    cleared = client.patch(f"{ORGS}/{created['id']}", json={"address": None})
+    cleared = auth_client.patch(f"{ORGS}/{created['id']}", json={"address": None})
     assert cleared.status_code == 200
     assert cleared.json()["address"] is None
 
-    too_long = client.patch(f"{ORGS}/{created['id']}", json={"address": "x" * 501})
+    too_long = auth_client.patch(f"{ORGS}/{created['id']}", json={"address": "x" * 501})
     assert too_long.status_code == 422
 
 
 # --------------------------------------------------------------------------- candidate generation
 
 
-def test_generate_creates_candidates_for_similar_names_only(client):
-    _create_org(client, canonical_name="Nordhaven Grid Services", country="Norway")
-    _create_org(client, canonical_name="NORDHAVEN GRID SERVICES PRIVATE LIMITED", country="Norway")
-    _create_org(client, canonical_name="Fenwick Harbour Logistics", country="United Kingdom")
+def test_generate_creates_candidates_for_similar_names_only(auth_client):
+    _create_org(auth_client, canonical_name="Nordhaven Grid Services", country="Norway")
+    _create_org(auth_client, canonical_name="NORDHAVEN GRID SERVICES PRIVATE LIMITED", country="Norway")
+    _create_org(auth_client, canonical_name="Fenwick Harbour Logistics", country="United Kingdom")
 
-    first = _generate(client)
+    first = _generate(auth_client)
     assert first["organizations_scanned"] == 3
     assert first["candidates_created"] == 1
     assert first["candidates_skipped_existing"] == 0
@@ -83,7 +83,7 @@ def test_generate_creates_candidates_for_similar_names_only(client):
     assert first["threshold"] == 55.0
     assert first["weights"]["name"] == 50.0
 
-    listing = client.get(BASE)
+    listing = auth_client.get(BASE)
     assert listing.status_code == 200
     body = listing.json()
     assert body["total"] == 1
@@ -99,23 +99,23 @@ def test_generate_creates_candidates_for_similar_names_only(client):
     assert candidate["organization_a"]["normalized_name"] == "nordhaven grid services"
     assert candidate["organization_b"]["normalized_name"] == "nordhaven grid services"
 
-    second = _generate(client)
+    second = _generate(auth_client)
     assert second["candidates_created"] == 0
     assert second["candidates_skipped_existing"] == 1
-    assert client.get(BASE).json()["total"] == 1
+    assert auth_client.get(BASE).json()["total"] == 1
 
 
-def test_generate_is_skipped_when_fewer_than_two_organizations(client):
-    _create_org(client, canonical_name="Lonely Organization")
-    result = _generate(client)
+def test_generate_is_skipped_when_fewer_than_two_organizations(auth_client):
+    _create_org(auth_client, canonical_name="Lonely Organization")
+    result = _generate(auth_client)
     assert result["candidates_created"] == 0
     assert result["pairs_evaluated"] == 0
 
 
-def test_reversed_duplicate_pair_is_rejected_by_database_constraint(client, db_session: Session):
-    _create_org(client, canonical_name="Pair Guard Works", country="Norway")
-    _create_org(client, canonical_name="Pair Guard Works AS", country="Norway")
-    assert _generate(client)["candidates_created"] == 1
+def test_reversed_duplicate_pair_is_rejected_by_database_constraint(auth_client, db_session: Session):
+    _create_org(auth_client, canonical_name="Pair Guard Works", country="Norway")
+    _create_org(auth_client, canonical_name="Pair Guard Works AS", country="Norway")
+    assert _generate(auth_client)["candidates_created"] == 1
 
     candidate = db_session.scalars(select(EntityCandidate)).first()
     assert candidate is not None
@@ -136,8 +136,8 @@ def test_reversed_duplicate_pair_is_rejected_by_database_constraint(client, db_s
         db_session.rollback()
 
 
-def test_same_organization_pair_is_rejected_by_database_constraint(client, db_session: Session):
-    org = _create_org(client, canonical_name="Self Pair Works")
+def test_same_organization_pair_is_rejected_by_database_constraint(auth_client, db_session: Session):
+    org = _create_org(auth_client, canonical_name="Self Pair Works")
     org_id = uuid.UUID(org["id"])
     db_session.add(
         EntityCandidate(
@@ -155,8 +155,8 @@ def test_same_organization_pair_is_rejected_by_database_constraint(client, db_se
         db_session.rollback()
 
 
-def test_matching_identifier_is_surfaced_in_candidate(client, db_session: Session):
-    _create_org(client, canonical_name="Halden Analytics Group", registration_identifier="NO-SAME-778899", country="Norway")
+def test_matching_identifier_is_surfaced_in_candidate(auth_client, db_session: Session):
+    _create_org(auth_client, canonical_name="Halden Analytics Group", registration_identifier="NO-SAME-778899", country="Norway")
     other = Organization(
         canonical_name="Haldane Data Collective",
         registration_identifier="no same 778899",
@@ -166,10 +166,10 @@ def test_matching_identifier_is_surfaced_in_candidate(client, db_session: Sessio
     db_session.add(other)
     db_session.commit()
 
-    body = _generate(client)
+    body = _generate(auth_client)
     assert body["candidates_created"] == 1
-    candidate_id = client.get(BASE).json()["items"][0]["id"]
-    detail = client.get(f"{BASE}/{candidate_id}").json()
+    candidate_id = auth_client.get(BASE).json()["items"][0]["id"]
+    detail = auth_client.get(f"{BASE}/{candidate_id}").json()
     identifier = next(signal for signal in detail["signals"] if signal["key"] == "identifier")
     assert identifier["status"] == "agree"
     assert detail["identifier_conflict"] is False
@@ -177,9 +177,9 @@ def test_matching_identifier_is_surfaced_in_candidate(client, db_session: Sessio
     assert detail["blocking_reasons"]
 
 
-def test_conflicting_identifier_is_highlighted_in_candidate(client):
+def test_conflicting_identifier_is_highlighted_in_candidate(auth_client):
     _create_org(
-        client,
+        auth_client,
         canonical_name="Brightpath Rail Engineering",
         registration_identifier="NO-RAIL-111111",
         country="Norway",
@@ -188,17 +188,17 @@ def test_conflicting_identifier_is_highlighted_in_candidate(client):
         website="https://brightpath.example.org",
     )
     _create_org(
-        client,
+        auth_client,
         canonical_name="Brightpath Rail Engineering Ltd",
         registration_identifier="NO-RAIL-222222",
         country="Norway",
     )
 
-    assert _generate(client)["candidates_created"] == 1
-    item = client.get(BASE).json()["items"][0]
+    assert _generate(auth_client)["candidates_created"] == 1
+    item = auth_client.get(BASE).json()["items"][0]
     assert item["identifier_conflict"] is True
 
-    detail = client.get(f"{BASE}/{item['id']}").json()
+    detail = auth_client.get(f"{BASE}/{item['id']}").json()
     assert detail["identifier_conflict"] is True
     assert detail["identifier_conflict_penalty"] == 20.0
     identifier = next(signal for signal in detail["signals"] if signal["key"] == "identifier")
@@ -209,24 +209,24 @@ def test_conflicting_identifier_is_highlighted_in_candidate(client):
     assert detail["missing"]
 
 
-def test_missing_attributes_are_reported_in_explanation(client):
+def test_missing_attributes_are_reported_in_explanation(auth_client):
     _create_org(
-        client,
+        auth_client,
         canonical_name="Cedarline Facilities Group",
         registration_identifier=None,
         country="Norway",
         address=None,
     )
     _create_org(
-        client,
+        auth_client,
         canonical_name="Cedarline Facilities Group Ltd",
         registration_identifier="NO-FAC-555555",
         country="Norway",
         address=None,
     )
-    assert _generate(client)["candidates_created"] == 1
-    item = client.get(BASE).json()["items"][0]
-    detail = client.get(f"{BASE}/{item['id']}").json()
+    assert _generate(auth_client)["candidates_created"] == 1
+    item = auth_client.get(BASE).json()["items"][0]
+    detail = auth_client.get(f"{BASE}/{item['id']}").json()
     assert "Registration identifier" in detail["missing"]
     assert "Address" in detail["missing"]
     identifier = next(signal for signal in detail["signals"] if signal["key"] == "identifier")
@@ -238,57 +238,56 @@ def test_missing_attributes_are_reported_in_explanation(client):
 # --------------------------------------------------------------------------- listing and summary
 
 
-def test_list_candidates_filters_paginates_and_sorts(client):
+def test_list_candidates_filters_paginates_and_sorts(auth_client):
     names = ["Aurora Grid Works", "Aurora Grid Work", "Aurora Grid Working"]
     for index, name in enumerate(names):
         _create_org(
-            client,
+            auth_client,
             canonical_name=name,
             registration_identifier=f"NO-SORT-{index:04d}",
             country="Norway",
         )
-    _generate(client)
+    _generate(auth_client)
 
-    body = client.get(BASE, params={"page_size": 2}).json()
+    body = auth_client.get(BASE, params={"page_size": 2}).json()
     assert body["total"] >= 2
     assert len(body["items"]) == 2
     scores = [item["match_score"] for item in body["items"]]
     assert scores == sorted(scores, reverse=True)
 
-    ascending = client.get(BASE, params={"order": "asc"}).json()
+    ascending = auth_client.get(BASE, params={"order": "asc"}).json()
     asc_scores = [item["match_score"] for item in ascending["items"]]
     assert asc_scores == sorted(asc_scores)
 
-    pending = client.get(BASE, params={"status": "pending"}).json()
+    pending = auth_client.get(BASE, params={"status": "pending"}).json()
     assert pending["total"] == body["total"]
-    assert client.get(BASE, params={"status": "accepted"}).json()["total"] == 0
-    assert client.get(BASE, params={"status": "archived"}).status_code == 422
-    assert client.get(BASE, params={"min_score": 101}).status_code == 422
-    assert client.get(BASE, params={"page": 0}).status_code == 422
-    assert client.get(BASE, params={"page_size": 101}).status_code == 422
+    assert auth_client.get(BASE, params={"status": "accepted"}).json()["total"] == 0
+    assert auth_client.get(BASE, params={"status": "archived"}).status_code == 422
+    assert auth_client.get(BASE, params={"min_score": 101}).status_code == 422
+    assert auth_client.get(BASE, params={"page": 0}).status_code == 422
+    assert auth_client.get(BASE, params={"page_size": 101}).status_code == 422
 
-    high = client.get(BASE, params={"min_score": 99}).json()
+    high = auth_client.get(BASE, params={"min_score": 99}).json()
     assert all(item["match_score"] >= 99 for item in high["items"])
 
 
-def test_summary_counts_candidates_by_status(client, db_session: Session):
-    reviewer = _create_reviewer(db_session)
+def test_summary_counts_candidates_by_status(auth_client, db_session: Session):
     for index in range(4):
         _create_org(
-            client,
+            auth_client,
             canonical_name=f"Summit Grid Services {index}",
             registration_identifier=f"NO-SUM-{index:04d}",
             country="Norway",
         )
-    _generate(client)
-    items = client.get(BASE, params={"page_size": 50}).json()["items"]
+    _generate(auth_client)
+    items = auth_client.get(BASE, params={"page_size": 50}).json()["items"]
     assert len(items) >= 3
 
-    client.post(f"{BASE}/{items[0]['id']}/accept", json={"reviewer_id": str(reviewer.id)})
-    client.post(f"{BASE}/{items[1]['id']}/reject", json={"reviewer_id": str(reviewer.id)})
-    client.post(f"{BASE}/{items[2]['id']}/defer", json={"reviewer_id": str(reviewer.id)})
+    auth_client.post(f"{BASE}/{items[0]['id']}/accept", json={})
+    auth_client.post(f"{BASE}/{items[1]['id']}/reject", json={})
+    auth_client.post(f"{BASE}/{items[2]['id']}/defer", json={})
 
-    summary = client.get(f"{BASE}/summary").json()
+    summary = auth_client.get(f"{BASE}/summary").json()
     assert summary["total"] == len(items)
     assert summary["pending"] == len(items) - 3
     assert summary["accepted"] == 1
@@ -299,24 +298,24 @@ def test_summary_counts_candidates_by_status(client, db_session: Session):
 # --------------------------------------------------------------------------- detail and explanation
 
 
-def test_candidate_detail_and_explanation_endpoint(client):
+def test_candidate_detail_and_explanation_endpoint(auth_client):
     _create_org(
-        client,
+        auth_client,
         canonical_name="Kestrel Harbour Services",
         country="Norway",
         aliases=[{"alias": "Kestrel Harbour", "alias_type": "trading_name"}],
         sector="Port services",
     )
     _create_org(
-        client,
+        auth_client,
         canonical_name="Kestrel Harbour Services Limited",
         country="Norway",
         address="5 Dock Road, Bergen",
     )
-    _generate(client)
-    candidate_id = client.get(BASE).json()["items"][0]["id"]
+    _generate(auth_client)
+    candidate_id = auth_client.get(BASE).json()["items"][0]["id"]
 
-    detail = client.get(f"{BASE}/{candidate_id}")
+    detail = auth_client.get(f"{BASE}/{candidate_id}")
     assert detail.status_code == 200
     body = detail.json()
     assert body["review_status"] == "pending"
@@ -335,7 +334,7 @@ def test_candidate_detail_and_explanation_endpoint(client):
     assert body["method"] == "weighted_rule_score_v1"
     assert body["blocking_reasons"]
 
-    explanation = client.get(f"{BASE}/{candidate_id}/explanation")
+    explanation = auth_client.get(f"{BASE}/{candidate_id}/explanation")
     assert explanation.status_code == 200
     exp = explanation.json()
     assert exp["candidate_id"] == candidate_id
@@ -345,35 +344,37 @@ def test_candidate_detail_and_explanation_endpoint(client):
     assert exp["conflicts"] == body["conflicts"]
     assert exp["missing"] == body["missing"]
 
-    assert client.get(f"{BASE}/{MISSING_ID}").status_code == 404
-    assert client.get(f"{BASE}/not-a-uuid").status_code == 422
-    assert client.get(f"{BASE}/{MISSING_ID}/explanation").status_code == 404
-    assert client.get(f"{BASE}/{MISSING_ID}/reviews").status_code == 404
+    assert auth_client.get(f"{BASE}/{MISSING_ID}").status_code == 404
+    assert auth_client.get(f"{BASE}/not-a-uuid").status_code == 422
+    assert auth_client.get(f"{BASE}/{MISSING_ID}/explanation").status_code == 404
+    assert auth_client.get(f"{BASE}/{MISSING_ID}/reviews").status_code == 404
 
 
 # --------------------------------------------------------------------------- review workflow
 
 
-def test_accept_records_decision_and_keeps_organizations(client, db_session: Session):
-    reviewer = _create_reviewer(db_session, "Idris Bello")
+def test_accept_records_decision_and_keeps_organizations(auth_client, db_session: Session):
+    current_user = auth_client.get("/api/v1/auth/me").json()
     first = _create_org(
-        client,
+        auth_client,
         canonical_name="Lumen Transit Engineering",
         registration_identifier="IE-LUM-0001",
         country="Ireland",
     )
     second = _create_org(
-        client,
+        auth_client,
         canonical_name="Lumen Transit Engineering Ltd",
         registration_identifier="IE-LUM-0002",
         country="Ireland",
     )
-    _generate(client)
-    candidate_id = client.get(BASE).json()["items"][0]["id"]
+    _generate(auth_client)
+    candidate_id = auth_client.get(BASE).json()["items"][0]["id"]
 
-    response = client.post(
+    response = auth_client.post(
         f"{BASE}/{candidate_id}/accept",
-        json={"review_notes": "  Same company; registration numbers differ after restructure.  "},
+        json={
+            "review_notes": "  Same company; registration numbers differ after restructure.  ",
+        },
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -383,17 +384,17 @@ def test_accept_records_decision_and_keeps_organizations(client, db_session: Ses
     review = body["review_history"][0]
     assert review["decision"] == "accept"
     assert review["review_notes"] == "Same company; registration numbers differ after restructure."
-    assert review["reviewer_id"] == str(reviewer.id)
-    assert review["reviewer_name"] == "Idris Bello"
+    assert review["reviewer_id"] == current_user["id"]
+    assert review["reviewer_name"] == current_user["full_name"]
     assert review["created_at"]
 
-    history = client.get(f"{BASE}/{candidate_id}/reviews").json()
+    history = auth_client.get(f"{BASE}/{candidate_id}/reviews").json()
     assert history["total"] == 1
     assert history["items"][0]["id"] == review["id"]
 
     # Both organizations stay intact: no merge, no delete, no rename.
     for org in (first, second):
-        check = client.get(f"{ORGS}/{org['id']}")
+        check = auth_client.get(f"{ORGS}/{org['id']}")
         assert check.status_code == 200
         assert check.json()["canonical_name"] == org["canonical_name"]
         assert check.json()["registration_identifier"] == org["registration_identifier"]
@@ -409,21 +410,20 @@ def test_accept_records_decision_and_keeps_organizations(client, db_session: Ses
     ).first()
     assert stored_audit is not None
     assert stored_audit.entity_id == uuid.UUID(candidate_id)
-    assert stored_audit.actor_user_id == reviewer.id
+    assert stored_audit.actor_user_id == uuid.UUID(current_user["id"])
     assert stored_audit.details["decision"] == "accept"
 
 
-def test_reject_preserves_explanation_and_blocks_new_decisions(client, db_session: Session):
-    reviewer = _create_reviewer(db_session)
-    _create_org(client, canonical_name="Oakfield Bridge Partners", country="Norway")
-    _create_org(client, canonical_name="Oakfield Bridge Partner Ltd", country="Norway")
-    _generate(client)
-    item = client.get(BASE).json()["items"][0]
+def test_reject_preserves_explanation_and_blocks_new_decisions(auth_client):
+    _create_org(auth_client, canonical_name="Oakfield Bridge Partners", country="Norway")
+    _create_org(auth_client, canonical_name="Oakfield Bridge Partner Ltd", country="Norway")
+    _generate(auth_client)
+    item = auth_client.get(BASE).json()["items"][0]
     original_explanation = item["match_explanation"]
 
-    response = client.post(
+    response = auth_client.post(
         f"{BASE}/{item['id']}/reject",
-        json={"review_notes": "Different companies.", "reviewer_id": str(reviewer.id)},
+        json={"review_notes": "Different companies."},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -433,19 +433,19 @@ def test_reject_preserves_explanation_and_blocks_new_decisions(client, db_sessio
     assert body["review_history"][0]["decision"] == "reject"
 
     for action in ("accept", "reject", "defer"):
-        conflict = client.post(f"{BASE}/{item['id']}/{action}", json={})
+        conflict = auth_client.post(f"{BASE}/{item['id']}/{action}", json={})
         assert conflict.status_code == 409, action
-    assert client.get(f"{BASE}/{item['id']}/reviews").json()["total"] == 1
+    assert auth_client.get(f"{BASE}/{item['id']}/reviews").json()["total"] == 1
 
 
-def test_defer_allows_notes_and_later_decision(client, db_session: Session):
-    reviewer = _create_reviewer(db_session)
-    _create_org(client, canonical_name="Pinecrest Utility Group", country="Norway")
-    _create_org(client, canonical_name="Pinecrest Utility Group AS", country="Norway")
-    _generate(client)
-    item = client.get(BASE).json()["items"][0]
+def test_defer_allows_notes_and_later_decision(auth_client):
+    current_user = auth_client.get("/api/v1/auth/me").json()
+    _create_org(auth_client, canonical_name="Pinecrest Utility Group", country="Norway")
+    _create_org(auth_client, canonical_name="Pinecrest Utility Group AS", country="Norway")
+    _generate(auth_client)
+    item = auth_client.get(BASE).json()["items"][0]
 
-    deferred = client.post(
+    deferred = auth_client.post(
         f"{BASE}/{item['id']}/defer",
         json={"review_notes": "Wait for the 2026 registry extract."},
     )
@@ -456,53 +456,74 @@ def test_defer_allows_notes_and_later_decision(client, db_session: Session):
     assert body["review_history"][0]["decision"] == "defer"
     assert body["review_history"][0]["review_notes"] == "Wait for the 2026 registry extract."
 
-    again = client.post(f"{BASE}/{item['id']}/defer", json={})
+    again = auth_client.post(f"{BASE}/{item['id']}/defer", json={})
     assert again.status_code == 409
 
-    listed = client.get(BASE, params={"status": "deferred"}).json()
+    listed = auth_client.get(BASE, params={"status": "deferred"}).json()
     assert listed["total"] >= 1
 
-    accepted = client.post(
+    accepted = auth_client.post(
         f"{BASE}/{item['id']}/accept",
-        json={"review_notes": "Registry confirms the match.", "reviewer_id": str(reviewer.id)},
+        json={"review_notes": "Registry confirms the match."},
     )
     assert accepted.status_code == 200, accepted.text
     final = accepted.json()
     assert final["review_status"] == "accepted"
     assert [review["decision"] for review in final["review_history"]] == ["accept", "defer"]
-    assert [review["reviewer_name"] for review in final["review_history"]][0] == reviewer.full_name
+    assert [review["reviewer_name"] for review in final["review_history"]][0] == current_user["full_name"]
 
-    conflict = client.post(f"{BASE}/{item['id']}/reject", json={})
+    conflict = auth_client.post(f"{BASE}/{item['id']}/reject", json={})
     assert conflict.status_code == 409
-    history = client.get(f"{BASE}/{item['id']}/reviews").json()
+    history = auth_client.get(f"{BASE}/{item['id']}/reviews").json()
     assert history["total"] == 2
 
 
-def test_review_validation_and_errors(client, db_session: Session):
+def test_review_validation_and_errors(auth_client, db_session: Session):
     _create_reviewer(db_session)
-    _create_org(client, canonical_name="Validation Works One", country="Norway")
-    _create_org(client, canonical_name="Validation Works One Ltd", country="Norway")
-    _generate(client)
-    candidate_id = client.get(BASE).json()["items"][0]["id"]
+    _create_org(auth_client, canonical_name="Validation Works One", country="Norway")
+    _create_org(auth_client, canonical_name="Validation Works One Ltd", country="Norway")
+    _generate(auth_client)
+    candidate_id = auth_client.get(BASE).json()["items"][0]["id"]
 
-    assert client.post(f"{BASE}/{MISSING_ID}/accept", json={}).status_code == 404
-    assert client.post(f"{BASE}/not-a-uuid/accept", json={}).status_code == 422
-    assert client.post(f"{BASE}/{candidate_id}/accept", json={"review_notes": "x" * 2001}).status_code == 422
-    assert client.post(f"{BASE}/{candidate_id}/accept", json={"reviewer_id": "not-a-uuid"}).status_code == 422
-    assert client.post(f"{BASE}/{candidate_id}/accept", json={"reviewer_id": MISSING_ID}).status_code == 404
-    assert client.post(f"{BASE}/{candidate_id}/accept", json={"unknown": "field"}).status_code == 200
+    assert auth_client.post(f"{BASE}/{MISSING_ID}/accept", json={}).status_code == 404
+    assert auth_client.post(f"{BASE}/not-a-uuid/accept", json={}).status_code == 422
+    assert auth_client.post(f"{BASE}/{candidate_id}/accept", json={"review_notes": "x" * 2001}).status_code == 422
+    assert auth_client.post(f"{BASE}/{candidate_id}/accept", json={"reviewer_id": "not-a-uuid"}).status_code == 422
+    assert auth_client.post(f"{BASE}/{candidate_id}/accept", json={"reviewer_id": MISSING_ID}).status_code == 403
+    assert auth_client.post(f"{BASE}/{candidate_id}/accept", json={"unknown": "field"}).status_code == 200
 
     # Empty notes are stored as null.
-    history = client.get(f"{BASE}/{candidate_id}/reviews").json()
+    history = auth_client.get(f"{BASE}/{candidate_id}/reviews").json()
     assert history["items"][0]["review_notes"] is None
 
 
-def test_decision_requires_an_available_reviewer(client):
-    _create_org(client, canonical_name="No Reviewer Works", country="Norway")
-    _create_org(client, canonical_name="No Reviewer Works Ltd", country="Norway")
-    _generate(client)
-    candidate_id = client.get(BASE).json()["items"][0]["id"]
+def test_decision_defaults_to_the_authenticated_reviewer(auth_client):
+    _create_org(auth_client, canonical_name="Default Reviewer Works", country="Norway")
+    _create_org(auth_client, canonical_name="Default Reviewer Works Ltd", country="Norway")
+    _generate(auth_client)
+    candidate_id = auth_client.get(BASE).json()["items"][0]["id"]
+    current_user = auth_client.get("/api/v1/auth/me").json()
 
-    response = client.post(f"{BASE}/{candidate_id}/accept", json={})
-    assert response.status_code == 409
-    assert "No reviewer is available" in response.json()["detail"]
+    response = auth_client.post(f"{BASE}/{candidate_id}/accept", json={})
+    assert response.status_code == 200, response.text
+    review = auth_client.get(f"{BASE}/{candidate_id}/reviews").json()["items"][0]
+    assert review["reviewer_id"] == current_user["id"]
+    assert review["reviewer_name"] == current_user["full_name"]
+
+
+def test_candidate_review_rejects_another_users_id(auth_client, db_session: Session):
+    other = _create_reviewer(db_session)
+    _create_org(auth_client, canonical_name="Impersonation Works", country="Norway")
+    _create_org(auth_client, canonical_name="Impersonation Works Ltd", country="Norway")
+    _generate(auth_client)
+    candidate_id = auth_client.get(BASE).json()["items"][0]["id"]
+
+    response = auth_client.post(
+        f"{BASE}/{candidate_id}/accept",
+        json={"review_notes": "Attempted impersonation.", "reviewer_id": str(other.id)},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "You can only record reviews as your own account."
+    detail = auth_client.get(f"{BASE}/{candidate_id}").json()
+    assert detail["review_status"] == "pending"
+    assert detail["review_history"] == []

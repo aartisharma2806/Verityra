@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import get_settings
 from app.models.entity_resolution import EntityCandidate, EntityReview, ReviewDecision, ReviewStatus
 from app.models.organization import Organization
+from app.models.user import User
 from app.schemas.entity import (
     CandidateAliasRead,
     CandidateDetail,
@@ -491,6 +492,7 @@ def decide_candidate(
     *,
     review_notes: str | None = None,
     reviewer_id: uuid.UUID | None = None,
+    actor: User | None = None,
 ) -> CandidateDetail:
     """Record a reviewer decision in one transaction. Organizations are never changed."""
     candidate = db.scalars(
@@ -513,7 +515,7 @@ def decide_candidate(
             detail="Candidate is already deferred.",
         )
 
-    reviewer = _resolve_reviewer(db, reviewer_id)
+    reviewer = _resolve_reviewer(db, reviewer_id, actor=actor)
     new_status = DECISION_TO_STATUS[decision]
 
     review = EntityReview(

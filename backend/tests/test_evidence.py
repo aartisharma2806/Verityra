@@ -21,7 +21,7 @@ PROCUREMENT_BASE = "/api/v1/procurement"
 MISSING_ID = "00000000-0000-0000-0000-000000000000"
 
 
-def _create_org(client, name: str, **overrides) -> dict:
+def _create_org(auth_client, name: str, **overrides) -> dict:
     payload = {
         "canonical_name": name,
         "registration_identifier": f"EVID-{uuid.uuid4().hex[:10].upper()}",
@@ -29,7 +29,7 @@ def _create_org(client, name: str, **overrides) -> dict:
         "sector": "Testing",
     }
     payload.update(overrides)
-    response = client.post(ORG_BASE, json=payload)
+    response = auth_client.post(ORG_BASE, json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -75,8 +75,8 @@ def _add_record(
     return document, record
 
 
-def test_evidence_summary_empty_database(client):
-    response = client.get(f"{BASE}/summary")
+def test_evidence_summary_empty_database(auth_client):
+    response = auth_client.get(f"{BASE}/summary")
     assert response.status_code == 200
     body = response.json()
     assert body["total_evidence"] == 0
@@ -86,9 +86,9 @@ def test_evidence_summary_empty_database(client):
     assert "verification status is not tracked" in " ".join(body["notes"]).lower()
 
 
-def test_evidence_list_filters_search_and_pagination(client, db_session: Session):
-    org = _create_org(client, "Pagination Evidence Org")
-    other_org = _create_org(client, "Other Evidence Org")
+def test_evidence_list_filters_search_and_pagination(auth_client, db_session: Session):
+    org = _create_org(auth_client, "Pagination Evidence Org")
+    other_org = _create_org(auth_client, "Other Evidence Org")
     _add_record(
         db_session,
         org["id"],
@@ -123,7 +123,7 @@ def test_evidence_list_filters_search_and_pagination(client, db_session: Session
     db_session.add(alias)
     db_session.commit()
 
-    page_one = client.get(BASE, params={"page": 1, "page_size": 2})
+    page_one = auth_client.get(BASE, params={"page": 1, "page_size": 2})
     assert page_one.status_code == 200
     first = page_one.json()
     assert first["total"] >= 6
@@ -131,46 +131,46 @@ def test_evidence_list_filters_search_and_pagination(client, db_session: Session
     assert first["pages"] >= 3
     assert first["has_next"] is True
     assert first["has_previous"] is False
-    second_page = client.get(BASE, params={"page": 2, "page_size": 2}).json()
+    second_page = auth_client.get(BASE, params={"page": 2, "page_size": 2}).json()
     assert second_page["page"] == 2
     assert second_page["has_previous"] is True
     assert {item["id"] for item in first["items"]} != {item["id"] for item in second_page["items"]}
 
-    by_type = client.get(BASE, params={"evidence_type": "source_record", "page_size": 50}).json()
+    by_type = auth_client.get(BASE, params={"evidence_type": "source_record", "page_size": 50}).json()
     assert by_type["total"] == 3
     assert all(item["evidence_type"] == "source_record" for item in by_type["items"])
 
-    alias_items = client.get(BASE, params={"evidence_type": "organization_alias", "page_size": 50}).json()
+    alias_items = auth_client.get(BASE, params={"evidence_type": "organization_alias", "page_size": 50}).json()
     assert any(item["id"] == f"organization_alias:{alias.id}" for item in alias_items["items"])
 
-    documents = client.get(BASE, params={"evidence_type": "source_document"}).json()
+    documents = auth_client.get(BASE, params={"evidence_type": "source_document"}).json()
     assert documents["total"] == 3
 
-    search = client.get(BASE, params={"q": "EVID-UNIQUE-BETA"}).json()
+    search = auth_client.get(BASE, params={"q": "EVID-UNIQUE-BETA"}).json()
     assert search["total"] == 1
     assert search["items"][0]["evidence_type"] == "source_record"
     assert search["items"][0]["source"]["external_reference"] == "EVID-UNIQUE-BETA"
 
-    org_filter = client.get(BASE, params={"organization_id": org["id"]}).json()
+    org_filter = auth_client.get(BASE, params={"organization_id": org["id"]}).json()
     assert org_filter["total"] >= 4
     assert all(item["organization"] and item["organization"]["id"] == org["id"] for item in org_filter["items"])
 
-    source_type = client.get(BASE, params={"evidence_type": "source_record", "source_type": "gazette"}).json()
+    source_type = auth_client.get(BASE, params={"evidence_type": "source_record", "source_type": "gazette"}).json()
     assert source_type["total"] == 1
     assert source_type["items"][0]["excerpt"] == "Beta excerpt about bridge inspection."
 
     future = (date.today() + timedelta(days=30)).isoformat()
-    date_filtered = client.get(BASE, params={"date_from": future}).json()
+    date_filtered = auth_client.get(BASE, params={"date_from": future}).json()
     assert date_filtered["total"] == 0
 
-    no_findings = client.get(BASE, params={"has_discrepancy": "false"}).json()
+    no_findings = auth_client.get(BASE, params={"has_discrepancy": "false"}).json()
     assert no_findings["total"] >= 6
-    with_findings = client.get(BASE, params={"has_discrepancy": "true"}).json()
+    with_findings = auth_client.get(BASE, params={"has_discrepancy": "true"}).json()
     assert with_findings["total"] == 0
 
 
-def test_evidence_detail_provenance_and_missing_information(client, db_session: Session):
-    org = _create_org(client, "Provenance Evidence Org")
+def test_evidence_detail_provenance_and_missing_information(auth_client, db_session: Session):
+    org = _create_org(auth_client, "Provenance Evidence Org")
     _document, full_record = _add_record(
         db_session,
         org["id"],
@@ -191,7 +191,7 @@ def test_evidence_detail_provenance_and_missing_information(client, db_session: 
         name_suffix="sparse",
     )
 
-    full = client.get(f"{BASE}/source_record:{full_record.id}").json()
+    full = auth_client.get(f"{BASE}/source_record:{full_record.id}").json()
     assert full["content_available"] is True
     assert full["original_content"] == "Full stored excerpt."
     assert full["content_unavailable_reason"] is None
@@ -202,7 +202,7 @@ def test_evidence_detail_provenance_and_missing_information(client, db_session: 
     assert full["provenance_note"]
     assert any(item["id"] == f"source_record:{sparse_record.id}" for item in full["related_evidence"])
 
-    sparse = client.get(f"{BASE}/source_record:{sparse_record.id}").json()
+    sparse = auth_client.get(f"{BASE}/source_record:{sparse_record.id}").json()
     assert sparse["content_available"] is False
     assert sparse["original_content"] is None
     assert sparse["content_unavailable_reason"]
@@ -213,14 +213,14 @@ def test_evidence_detail_provenance_and_missing_information(client, db_session: 
     assert "No source document is linked." in sparse["missing_information"]
     assert "No external source identifier is stored." in sparse["missing_information"]
 
-    document_detail = client.get(f"{BASE}/source_document:{full['source']['source_document_id']}").json()
+    document_detail = auth_client.get(f"{BASE}/source_document:{full['source']['source_document_id']}").json()
     assert document_detail["evidence_type"] == "source_document"
     assert document_detail["notice"] is None
 
 
-def test_evidence_detail_for_notice_version_and_event(client):
-    org = _create_org(client, "Notice Evidence Org")
-    created = client.post(
+def test_evidence_detail_for_notice_version_and_event(auth_client):
+    org = _create_org(auth_client, "Notice Evidence Org")
+    created = auth_client.post(
         f"{PROCUREMENT_BASE}/notices",
         json={
             "title": "Harbour dredging notice",
@@ -235,26 +235,26 @@ def test_evidence_detail_for_notice_version_and_event(client):
     assert created.status_code == 201, created.text
     notice = created.json()
 
-    versions = client.get(
+    versions = auth_client.get(
         BASE, params={"evidence_type": "notice_version", "notice_id": notice["id"]}
     ).json()
     assert versions["total"] == 1
     version_item = versions["items"][0]
-    version_detail = client.get(f"{BASE}/{version_item['id']}").json()
+    version_detail = auth_client.get(f"{BASE}/{version_item['id']}").json()
     assert version_detail["notice"]["id"] == notice["id"]
     assert version_detail["notice"]["reference_number"] == "REF-EVID-1"
     assert len(version_detail["version_history"]) == 1
     assert version_detail["version_history"][0]["content_hash"]
 
-    events = client.get(BASE, params={"evidence_type": "notice_event", "notice_id": notice["id"]}).json()
+    events = auth_client.get(BASE, params={"evidence_type": "notice_event", "notice_id": notice["id"]}).json()
     assert events["total"] >= 1
-    event_detail = client.get(f"{BASE}/{events['items'][0]['id']}").json()
+    event_detail = auth_client.get(f"{BASE}/{events['items'][0]['id']}").json()
     assert event_detail["evidence_type"] == "notice_event"
     assert event_detail["notice"]["id"] == notice["id"]
 
 
-def test_evidence_links_to_discrepancies_after_detection(client, db_session: Session):
-    org = _create_org(client, "Linked Finding Evidence Org")
+def test_evidence_links_to_discrepancies_after_detection(auth_client, db_session: Session):
+    org = _create_org(auth_client, "Linked Finding Evidence Org")
     _doc_a, record_a = _add_record(
         db_session,
         org["id"],
@@ -272,11 +272,11 @@ def test_evidence_links_to_discrepancies_after_detection(client, db_session: Ses
         extracted_fields={"legal_name": "Linked Finding Evidence N.V."},
         name_suffix="b",
     )
-    detection = client.post("/api/v1/discrepancies/detect", json={"organization_id": org["id"]})
+    detection = auth_client.post("/api/v1/discrepancies/detect", json={"organization_id": org["id"]})
     assert detection.status_code == 200, detection.text
     assert detection.json()["created"] == 1
 
-    linked = client.get(BASE, params={"has_discrepancy": "true", "organization_id": org["id"]}).json()
+    linked = auth_client.get(BASE, params={"has_discrepancy": "true", "organization_id": org["id"]}).json()
     linked_ids = {item["id"] for item in linked["items"]}
     assert f"source_record:{record_a.id}" in linked_ids
     assert f"source_record:{record_b.id}" in linked_ids
@@ -286,22 +286,22 @@ def test_evidence_links_to_discrepancies_after_detection(client, db_session: Ses
     assert len(discrepancy_items) == 1
     detail_id = discrepancy_items[0]["id"]
 
-    record_detail = client.get(f"{BASE}/source_record:{record_a.id}").json()
+    record_detail = auth_client.get(f"{BASE}/source_record:{record_a.id}").json()
     assert len(record_detail["related_discrepancies"]) == 1
     assert record_detail["related_discrepancies"][0]["field_name"] == "legal_name"
     assert record_detail["related_discrepancies"][0]["status"] == "pending"
 
-    discrepancy_detail = client.get(f"{BASE}/{detail_id}").json()
+    discrepancy_detail = auth_client.get(f"{BASE}/{detail_id}").json()
     assert discrepancy_detail["evidence_type"] == "discrepancy"
     assert discrepancy_detail["has_discrepancy"] is True
 
-    summary = client.get(f"{BASE}/summary").json()
+    summary = auth_client.get(f"{BASE}/summary").json()
     assert summary["counts_by_type"]["discrepancies"] == 1
     assert summary["discrepancy_linked"] >= 3
 
 
-def test_evidence_detail_errors_and_validation(client, db_session: Session):
-    org = _create_org(client, "Error Evidence Org")
+def test_evidence_detail_errors_and_validation(auth_client, db_session: Session):
+    org = _create_org(auth_client, "Error Evidence Org")
     _doc, record = _add_record(db_session, org["id"], name_suffix="err")
 
     for evidence_id in (
@@ -316,14 +316,14 @@ def test_evidence_detail_errors_and_validation(client, db_session: Session):
         "unknown_type:1234",
         "no-colon-value",
     ):
-        response = client.get(f"{BASE}/{evidence_id}")
+        response = auth_client.get(f"{BASE}/{evidence_id}")
         assert response.status_code == 404, (evidence_id, response.text)
 
-    assert client.get(BASE, params={"evidence_type": "bogus"}).status_code == 422
-    assert client.get(BASE, params={"page": 0}).status_code == 422
-    assert client.get(BASE, params={"page_size": 1000}).status_code == 422
-    assert client.get(BASE, params={"organization_id": "not-a-uuid"}).status_code == 422
-    assert client.get(BASE, params={"date_from": "not-a-date"}).status_code == 422
+    assert auth_client.get(BASE, params={"evidence_type": "bogus"}).status_code == 422
+    assert auth_client.get(BASE, params={"page": 0}).status_code == 422
+    assert auth_client.get(BASE, params={"page_size": 1000}).status_code == 422
+    assert auth_client.get(BASE, params={"organization_id": "not-a-uuid"}).status_code == 422
+    assert auth_client.get(BASE, params={"date_from": "not-a-date"}).status_code == 422
 
-    valid = client.get(f"{BASE}/source_record:{record.id}")
+    valid = auth_client.get(f"{BASE}/source_record:{record.id}")
     assert valid.status_code == 200

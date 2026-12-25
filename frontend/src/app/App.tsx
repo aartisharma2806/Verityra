@@ -22,6 +22,13 @@ import { RelationshipGraphPage } from '../features/relationships/RelationshipGra
 import { NAV_ITEMS } from './navigation';
 import { NotFoundPage } from './NotFoundPage';
 import { PendingModulePage } from './PendingModulePage';
+import { AuthProvider } from './auth-context';
+import { ProtectedRoute } from './ProtectedRoute';
+import { LoginPage } from '../features/auth/LoginPage';
+import { RegisterPage } from '../features/auth/RegisterPage';
+import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from '../features/auth/ResetPasswordPage';
+import { VerifyEmailPage } from '../features/auth/VerifyEmailPage';
 import { WorkspaceProvider } from './workspace';
 
 // Paths that render real pages instead of the planned-module preview.
@@ -45,12 +52,19 @@ const PENDING_PATHS = NAV_ITEMS.map((item) => item.href).filter(
 
 export function App() {
   return (
-    <WorkspaceProvider>
-      <Tooltip.Provider delayDuration={250} skipDelayDuration={150}>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<AppShell />}>
-              <Route index element={<Navigate to="/overview" replace />} />
+    <AuthProvider>
+      <WorkspaceProvider>
+        <Tooltip.Provider delayDuration={250} skipDelayDuration={150}>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/verify-email" element={<VerifyEmailPage />} />
+              <Route element={<ProtectedRoute />}>
+                <Route element={<AppShell />}>
+                  <Route index element={<Navigate to="/overview" replace />} />
               <Route path="/overview" element={<OverviewPage />} />
               <Route path="/organizations" element={<OrganizationSearchPage mode="directory" />} />
               <Route path="/organizations/search" element={<OrganizationSearchPage mode="search" />} />
@@ -74,10 +88,12 @@ export function App() {
                 <Route key={path} path={path} element={<PendingModulePage specKey={path} />} />
               ))}
               <Route path="*" element={<NotFoundPage />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
-      </Tooltip.Provider>
-    </WorkspaceProvider>
+                </Route>
+              </Route>
+            </Routes>
+          </BrowserRouter>
+        </Tooltip.Provider>
+      </WorkspaceProvider>
+    </AuthProvider>
   );
 }

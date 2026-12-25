@@ -570,8 +570,7 @@ function CandidateDetailPanel({
               ) : null}
             </div>
             <p className="mt-3 text-[11px] leading-4 text-muted">
-              Authentication is not built yet. Decisions are recorded under the seeded reviewer account (Idris
-              Bello).
+              Your decision is recorded under your signed-in account.
             </p>
           </>
         ) : (

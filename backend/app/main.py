@@ -1,8 +1,7 @@
 """Verityra API entry point.
 
-Milestone 6 exposes the health checks and the M1-M6 domain routes: Organization
-Intelligence, entity resolution, relationships, procurement, the Evidence
-Explorer, discrepancy review and research reports. Authentication is not built yet.
+Milestone 7.1 adds authentication. Health checks and the auth routes are
+public; the M1-M6 domain routes require a bearer access token.
 """
 
 from __future__ import annotations
@@ -21,17 +20,19 @@ from app.core.config import get_settings
 from app.core.database import get_db
 
 APP_NAME = "Verityra API"
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.1"
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    settings.validate_runtime_security()
     application = FastAPI(
         title=APP_NAME,
         version=APP_VERSION,
         description=(
             "Evidence-backed organization intelligence API. "
-            "Milestone 6: Evidence Explorer, explainable discrepancy detection and source-linked research reports."
+            "Milestone 7.1: account authentication with Argon2id passwords, "
+            "short-lived access tokens and revocable refresh sessions."
         ),
         docs_url="/api/docs",
         redoc_url=None,
@@ -43,7 +44,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-CSRF-Token", "X-Requested-With"],
+        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Requested-With"],
     )
 
     @application.get("/health", tags=["system"])

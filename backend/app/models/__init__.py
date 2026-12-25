@@ -1,6 +1,7 @@
 """Import every model so SQLAlchemy metadata and Alembic see all tables."""
 
 from app.models.audit import AuditLog
+from app.models.auth import AuthSession, EmailVerificationToken, PasswordResetToken
 from app.models.base import Base
 from app.models.discrepancy import (
     DiscrepancyCategory,
@@ -47,6 +48,7 @@ from app.models.user import User, Workspace, WorkspaceMember, WorkspaceRole
 __all__ = [
     "AliasType",
     "AuditLog",
+    "AuthSession",
     "Base",
     "DiscrepancyCategory",
     "DiscrepancyEntityType",
@@ -57,6 +59,7 @@ __all__ = [
     "DiscrepancySeverity",
     "DiscrepancyStatus",
     "DocumentType",
+    "EmailVerificationToken",
     "EntityCandidate",
     "EntityReview",
     "ImportJobStatus",
@@ -69,6 +72,7 @@ __all__ = [
     "Organization",
     "OrganizationAlias",
     "OrganizationStatus",
+    "PasswordResetToken",
     "ProcurementImportError",
     "ProcurementImportJob",
     "ProcurementNotice",

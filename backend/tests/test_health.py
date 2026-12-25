@@ -12,7 +12,7 @@ def test_health_liveness(client):
     body = response.json()
     assert body["status"] == "ok"
     assert body["service"] == "verityra-api"
-    assert body["version"] == "0.6.0"
+    assert body["version"] == "0.7.1"
 
 
 def test_health_ready_reports_database(client):

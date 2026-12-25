@@ -7,6 +7,7 @@ import type {
   SourceRecord,
   SourceType,
 } from './types';
+import { getAccessToken, notifySessionExpired, setAccessToken } from '../../lib/session';
 
 const RAW_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8010/api/v1';
 export const API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, '');
@@ -61,11 +62,41 @@ interface RequestOptions {
   body?: unknown;
 }
 
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!refreshResponse.ok) return null;
+      const refreshPayload = (await refreshResponse.json()) as { access_token?: string };
+      if (!refreshPayload.access_token) return null;
+      setAccessToken(refreshPayload.access_token);
+      return refreshPayload.access_token;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
 /** Shared JSON request helper for every Verityra feature. */
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+  _retry = true,
+): Promise<T> {
   let response: Response;
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   let body: string | undefined;
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -77,6 +108,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       signal: options.signal,
       headers,
       body,
+      credentials: 'include',
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
@@ -96,6 +128,14 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
   }
   if (!response.ok) {
+    const isAuthEndpoint = path.startsWith('/auth/');
+    if (response.status === 401 && _retry && !isAuthEndpoint) {
+      const refreshedToken = await refreshAccessToken();
+      if (refreshedToken) {
+        return apiRequest<T>(path, options, false);
+      }
+      notifySessionExpired();
+    }
     throw new ApiError(extractErrorMessage(payload, response.status), response.status);
   }
   return payload as T;

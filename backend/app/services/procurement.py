@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import get_settings
 from app.models.evidence import DocumentType, SourceDocument, SourceRecord, SourceType
 from app.models.organization import Organization
+from app.models.user import User
 from app.models.procurement import (
     ImportJobStatus,
     ImportMode,
@@ -1481,14 +1482,14 @@ def get_monitoring_summary(db, *, now=None):
     )
 
 
-def review_match(db, notice_id, link_id, payload):
+def review_match(db, notice_id, link_id, payload, *, actor: User | None = None):
     link = db.scalars(select(ProcurementNoticeOrganization).where(ProcurementNoticeOrganization.id == link_id, ProcurementNoticeOrganization.notice_id == notice_id).with_for_update()).first()
     if link is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization link not found")
     if link.match_status != MatchStatus.PROPOSED:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"This match is already {link.match_status.value}. A reviewed match cannot be changed.")
 
-    reviewer = resolve_reviewer(db, payload.reviewer_id)
+    reviewer = resolve_reviewer(db, payload.reviewer_id, actor=actor)
     now = datetime.now(timezone.utc)
     decision = payload.decision
     new_status = MatchStatus.CONFIRMED if decision == MatchDecision.CONFIRM else MatchStatus.REJECTED

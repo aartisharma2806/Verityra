@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import get_settings
 from app.models.evidence import SourceRecord, SourceType
 from app.models.organization import Organization
+from app.models.user import User
 from app.models.relationship import (
     Relationship,
     RelationshipEvidence,
@@ -518,6 +519,7 @@ def decide_relationship(
     *,
     review_notes: str | None = None,
     reviewer_id: uuid.UUID | None = None,
+    actor: User | None = None,
 ) -> RelationshipDetail:
     """Record a review action in one transaction. Final decisions cannot change."""
     relationship = db.scalars(
@@ -548,7 +550,7 @@ def decide_relationship(
             detail="A relationship cannot be verified without supporting evidence.",
         )
 
-    reviewer = resolve_reviewer(db, reviewer_id)
+    reviewer = resolve_reviewer(db, reviewer_id, actor=actor)
     new_status = DECISION_TO_STATUS[decision]
     source = db.get(Organization, relationship.source_organization_id)
     target = db.get(Organization, relationship.target_organization_id)

@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.relationship import (
@@ -16,6 +16,7 @@ from app.models.relationship import (
     RelationshipStatus,
     RelationshipType,
 )
+from app.models.user import User
 from app.schemas.relationship import (
     GraphResponse,
     RelationshipCreate,
@@ -35,6 +36,7 @@ router = APIRouter(prefix="/relationships", tags=["relationships"])
 organization_router = APIRouter(prefix="/organizations", tags=["relationships"])
 
 DbSession = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
 _MAX_GRAPH_DEPTH = max(1, int(get_settings().relationship_graph_max_depth))
 
@@ -190,6 +192,7 @@ def add_relationship_evidence(
 
 def _decide(
     db: Session,
+    actor: User,
     relationship_id: uuid.UUID,
     decision: RelationshipReviewDecision,
     payload: RelationshipReviewRequest,
@@ -200,6 +203,7 @@ def _decide(
         decision,
         review_notes=payload.review_notes,
         reviewer_id=payload.reviewer_id,
+        actor=actor,
     )
 
 
@@ -214,9 +218,12 @@ def _decide(
     },
 )
 def submit_relationship(
-    relationship_id: uuid.UUID, payload: RelationshipReviewRequest, db: DbSession
+    relationship_id: uuid.UUID,
+    payload: RelationshipReviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
 ) -> RelationshipDetail:
-    return _decide(db, relationship_id, RelationshipReviewDecision.SUBMIT_FOR_REVIEW, payload)
+    return _decide(db, current_user, relationship_id, RelationshipReviewDecision.SUBMIT_FOR_REVIEW, payload)
 
 
 @router.post(
@@ -230,9 +237,12 @@ def submit_relationship(
     },
 )
 def verify_relationship(
-    relationship_id: uuid.UUID, payload: RelationshipReviewRequest, db: DbSession
+    relationship_id: uuid.UUID,
+    payload: RelationshipReviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
 ) -> RelationshipDetail:
-    return _decide(db, relationship_id, RelationshipReviewDecision.VERIFY, payload)
+    return _decide(db, current_user, relationship_id, RelationshipReviewDecision.VERIFY, payload)
 
 
 @router.post(
@@ -245,9 +255,12 @@ def verify_relationship(
     },
 )
 def reject_relationship(
-    relationship_id: uuid.UUID, payload: RelationshipReviewRequest, db: DbSession
+    relationship_id: uuid.UUID,
+    payload: RelationshipReviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
 ) -> RelationshipDetail:
-    return _decide(db, relationship_id, RelationshipReviewDecision.REJECT, payload)
+    return _decide(db, current_user, relationship_id, RelationshipReviewDecision.REJECT, payload)
 
 
 @organization_router.get(

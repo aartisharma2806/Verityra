@@ -18,7 +18,7 @@ Frontend SPA (React 19 + TypeScript + Vite 8 + Tailwind CSS 4)
   │    • Research Reports and detail (create, edit, HTML export)
   │  static demo snapshot (Overview only)
   ▼
-Backend (FastAPI, http://127.0.0.1:8010, version 0.6.0)
+Backend (FastAPI, http://127.0.0.1:8010, version 0.7.1)
   ├── GET /health, GET /health/ready
   ├── /api/v1/organizations          (create, list, search, detail, update, aliases, source records, relationships, procurement notices)
   ├── /api/v1/entity-candidates      (generate, list, summary, detail, explanation, reviews, accept, reject, defer)
@@ -195,7 +195,7 @@ Procurement data is entered manually or imported from CSV. The app does not fetc
 
 Location: `backend/`
 
-- `app/main.py` creates the FastAPI app (version 0.6.0) with CORS for the dev frontend origins and docs at `/api/docs` and `/api/openapi.json`.
+- `app/main.py` creates the FastAPI app (version 0.7.1) with CORS for the dev frontend origins and docs at `/api/docs` and `/api/openapi.json`.
 - `GET /health` returns service status, name and version. It does not touch the database.
 - `GET /health/ready` runs `SELECT 1` and returns 503 when the database is unavailable.
 - `app/core/config.py` loads settings from the environment and from `backend/.env` then the repository root `.env`. `DATABASE_URL` is required. Match weights, threshold, identifier conflict penalty and block size limit are configurable here.
@@ -302,11 +302,12 @@ Ports are set to avoid other services on the development machine:
 
 `.env.example` lists shared settings, database and Redis URLs, API host/port/CORS, JWT and cookie placeholders, and the frontend API base URL. Copy it to `.env` and replace placeholder secrets. Do not commit real secrets.
 
-## Planned architecture (Milestone 7+)
+## Authentication (Milestone 7.1)
 
-The following is planned and not implemented yet.
+Implemented. The backend stores Argon2id password hashes, server-side refresh sessions and single-use verification/reset tokens. Business API routes require a bearer access token. The frontend has login, registration, password reset, email verification and protected routes. Reviewer and report-creator identity defaults to the authenticated user when no explicit reviewer is supplied. Workspace tenancy and role checks remain for M7.2.
 
-- **Authentication and roles:** sign-in, sessions and role checks (analyst, reviewer, admin), workspace-scoped access, and real actor identity on audit rows, discrepancy reviews, entity/relationship reviews and reports. Reviewer and report-creator identity currently falls back to the seeded reviewer Idris Bello. The profile menu still uses local demo state and marks sign-out as planned.
+Remaining planned architecture (Milestone 7+):
+
 - **Settings and audit:** a settings page, member management and an audit log viewer.
 - **Reports and export:** PDF export, report deletion or versioning, and attachment export beyond self-contained HTML.
 - **Live verification and monitoring:** live external source checks, source verification status and checksums, and scheduled monitoring jobs. Current evidence is limited to stored records, imported files and stored URLs.

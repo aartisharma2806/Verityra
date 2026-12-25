@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params
 from app.core.database import get_db
 from app.models.procurement import (
     ImportJobStatus,
@@ -16,6 +16,7 @@ from app.models.procurement import (
     ProcurementNoticeStatus,
     ProcurementSourceType,
 )
+from app.models.user import User
 from app.schemas.procurement import (
     CsvImportRequest,
     CsvPreviewRequest,
@@ -41,6 +42,7 @@ router = APIRouter(prefix="/procurement", tags=["procurement"])
 organization_router = APIRouter(prefix="/organizations", tags=["procurement"])
 
 DbSession = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
 
 
@@ -167,8 +169,9 @@ def review_match(
     link_id: uuid.UUID,
     payload: MatchReviewRequest,
     db: DbSession,
+    current_user: CurrentUser,
 ) -> MatchReviewResponse:
-    return service.review_match(db, notice_id, link_id, payload)
+    return service.review_match(db, notice_id, link_id, payload, actor=current_user)
 
 
 @router.post("/imports/csv/preview", response_model=CsvPreviewResponse, summary="Preview a CSV import")

@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params
 from app.core.database import get_db
 from app.models.discrepancy import (
     DiscrepancyCategory,
@@ -17,6 +17,7 @@ from app.models.discrepancy import (
     DiscrepancySeverity,
     DiscrepancyStatus,
 )
+from app.models.user import User
 from app.schemas.discrepancy import (
     DetectionRequest,
     DetectionResponse,
@@ -31,6 +32,7 @@ from app.services import discrepancies as service
 router = APIRouter(prefix="/discrepancies", tags=["discrepancies"])
 
 DbSession = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
 
 
@@ -98,6 +100,7 @@ def get_history(discrepancy_id: uuid.UUID, db: DbSession) -> list[DiscrepancyRev
 
 def _decide(
     db: Session,
+    actor: User,
     discrepancy_id: uuid.UUID,
     decision: DiscrepancyReviewDecision,
     payload: DiscrepancyReviewRequest | None,
@@ -109,46 +112,65 @@ def _decide(
         decision,
         review_notes=body.review_notes,
         reviewer_id=body.reviewer_id,
+        actor=actor,
     )
 
 
 @router.post("/{discrepancy_id}/investigate", response_model=DiscrepancyDetail, summary="Start investigation")
 def investigate(
-    discrepancy_id: uuid.UUID, db: DbSession, payload: DiscrepancyReviewRequest | None = None
+    discrepancy_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: DiscrepancyReviewRequest | None = None,
 ) -> DiscrepancyDetail:
-    return _decide(db, discrepancy_id, DiscrepancyReviewDecision.INVESTIGATE, payload)
+    return _decide(db, current_user, discrepancy_id, DiscrepancyReviewDecision.INVESTIGATE, payload)
 
 
 @router.post("/{discrepancy_id}/confirm", response_model=DiscrepancyDetail, summary="Confirm finding")
 def confirm(
-    discrepancy_id: uuid.UUID, db: DbSession, payload: DiscrepancyReviewRequest | None = None
+    discrepancy_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: DiscrepancyReviewRequest | None = None,
 ) -> DiscrepancyDetail:
-    return _decide(db, discrepancy_id, DiscrepancyReviewDecision.CONFIRM, payload)
+    return _decide(db, current_user, discrepancy_id, DiscrepancyReviewDecision.CONFIRM, payload)
 
 
 @router.post("/{discrepancy_id}/reject", response_model=DiscrepancyDetail, summary="Reject finding")
 def reject(
-    discrepancy_id: uuid.UUID, db: DbSession, payload: DiscrepancyReviewRequest | None = None
+    discrepancy_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: DiscrepancyReviewRequest | None = None,
 ) -> DiscrepancyDetail:
-    return _decide(db, discrepancy_id, DiscrepancyReviewDecision.REJECT, payload)
+    return _decide(db, current_user, discrepancy_id, DiscrepancyReviewDecision.REJECT, payload)
 
 
 @router.post("/{discrepancy_id}/defer", response_model=DiscrepancyDetail, summary="Defer finding")
 def defer(
-    discrepancy_id: uuid.UUID, db: DbSession, payload: DiscrepancyReviewRequest | None = None
+    discrepancy_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: DiscrepancyReviewRequest | None = None,
 ) -> DiscrepancyDetail:
-    return _decide(db, discrepancy_id, DiscrepancyReviewDecision.DEFER, payload)
+    return _decide(db, current_user, discrepancy_id, DiscrepancyReviewDecision.DEFER, payload)
 
 
 @router.post("/{discrepancy_id}/resolve", response_model=DiscrepancyDetail, summary="Resolve finding")
 def resolve(
-    discrepancy_id: uuid.UUID, db: DbSession, payload: DiscrepancyReviewRequest | None = None
+    discrepancy_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: DiscrepancyReviewRequest | None = None,
 ) -> DiscrepancyDetail:
-    return _decide(db, discrepancy_id, DiscrepancyReviewDecision.RESOLVE, payload)
+    return _decide(db, current_user, discrepancy_id, DiscrepancyReviewDecision.RESOLVE, payload)
 
 
 @router.post("/{discrepancy_id}/notes", response_model=DiscrepancyDetail, summary="Add a review note")
 def add_note(
-    discrepancy_id: uuid.UUID, db: DbSession, payload: DiscrepancyReviewRequest | None = None
+    discrepancy_id: uuid.UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+    payload: DiscrepancyReviewRequest | None = None,
 ) -> DiscrepancyDetail:
-    return _decide(db, discrepancy_id, DiscrepancyReviewDecision.NOTE, payload)
+    return _decide(db, current_user, discrepancy_id, DiscrepancyReviewDecision.NOTE, payload)

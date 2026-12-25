@@ -8,9 +8,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params
 from app.core.database import get_db
 from app.models.entity_resolution import ReviewDecision, ReviewStatus
+from app.models.user import User
 from app.schemas.entity import (
     CandidateDetail,
     CandidateGenerateResponse,
@@ -25,6 +26,7 @@ from app.services import entity_candidates as service
 router = APIRouter(prefix="/entity-candidates", tags=["entity-resolution"])
 
 DbSession = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
 
 
@@ -100,6 +102,7 @@ def list_candidate_reviews(candidate_id: uuid.UUID, db: DbSession) -> ReviewList
 
 def _decide(
     db: Session,
+    actor: User,
     candidate_id: uuid.UUID,
     decision: ReviewDecision,
     payload: ReviewDecisionRequest,
@@ -110,6 +113,7 @@ def _decide(
         decision,
         review_notes=payload.review_notes,
         reviewer_id=payload.reviewer_id,
+        actor=actor,
     )
 
 
@@ -127,9 +131,12 @@ def _decide(
     },
 )
 def accept_candidate(
-    candidate_id: uuid.UUID, payload: ReviewDecisionRequest, db: DbSession
+    candidate_id: uuid.UUID,
+    payload: ReviewDecisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
 ) -> CandidateDetail:
-    return _decide(db, candidate_id, ReviewDecision.ACCEPT, payload)
+    return _decide(db, current_user, candidate_id, ReviewDecision.ACCEPT, payload)
 
 
 @router.post(
@@ -142,9 +149,12 @@ def accept_candidate(
     },
 )
 def reject_candidate(
-    candidate_id: uuid.UUID, payload: ReviewDecisionRequest, db: DbSession
+    candidate_id: uuid.UUID,
+    payload: ReviewDecisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
 ) -> CandidateDetail:
-    return _decide(db, candidate_id, ReviewDecision.REJECT, payload)
+    return _decide(db, current_user, candidate_id, ReviewDecision.REJECT, payload)
 
 
 @router.post(
@@ -158,6 +168,9 @@ def reject_candidate(
     },
 )
 def defer_candidate(
-    candidate_id: uuid.UUID, payload: ReviewDecisionRequest, db: DbSession
+    candidate_id: uuid.UUID,
+    payload: ReviewDecisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
 ) -> CandidateDetail:
-    return _decide(db, candidate_id, ReviewDecision.DEFER, payload)
+    return _decide(db, current_user, candidate_id, ReviewDecision.DEFER, payload)

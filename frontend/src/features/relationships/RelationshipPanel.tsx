@@ -301,8 +301,7 @@ export function RelationshipPanel({
               </div>
             </div>
             <p className="mt-3 text-[11px] leading-4 text-muted">
-              Authentication is not built yet. Actions are recorded under the seeded reviewer
-              account (Idris Bello).
+              Actions are recorded under your signed-in account.
             </p>
           </>
         ) : (

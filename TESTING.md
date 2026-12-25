@@ -16,7 +16,7 @@ Run from the repository root unless noted.
 | Seed demo data | `cd backend && ./.venv/Scripts/python.exe -m app.seed` | Prints created and skipped counts; safe to run twice |
 | Frontend type check and production build | `cd frontend && npm run build` | Exit code 0; Vite reports the built bundle |
 | Frontend type check only | `cd frontend && npm run typecheck` | Exit code 0 |
-| API liveness | `curl http://127.0.0.1:8010/health` | `{"status":"ok","service":"verityra-api","version":"0.6.0"}` |
+| API liveness | `curl http://127.0.0.1:8010/health` | `{"status":"ok","service":"verityra-api","version":"0.7.1"}` |
 | API readiness | `curl http://127.0.0.1:8010/health/ready` | `{"status":"ok","database":"ok"}` |
 | Compose file syntax | `docker compose config --quiet` | Exit code 0 |
 
@@ -28,7 +28,7 @@ Backend tests need PostgreSQL running on port 5434 (`docker compose up -d db`). 
 
 | File | Tests | What it covers |
 | --- | --- | --- |
-| `tests/test_health.py` | 3 | Liveness response (version 0.6.0), readiness success, database connection |
+| `tests/test_health.py` | 3 | Liveness response (version 0.7.1), readiness success, database connection |
 | `tests/test_migrations.py` | 5 | Upgrade from scratch, downgrade and upgrade again, expected tables, key constraints and indexes, including relationship, procurement and Milestone 6 tables (`discrepancy_records`, `discrepancy_evidence`, `discrepancy_reviews`, `research_reports`, `research_report_items`), `source_records.extracted_fields` and foreign keys |
 | `tests/test_seed.py` | 3 | Seed counts (12 organizations) and content rules (no source URLs, demo excerpts), demo `extracted_fields` values with no invented URLs, idempotence and backfill behaviour |
 | `tests/test_organizations.py` | 20 | Create, duplicate identifier 409, validation 422, list, filters, sorting, pagination, search by name/alias/identifier/country/sector, wildcard escaping, blank query 422, detail, 404, malformed UUID 422, update and audit rows, aliases, source records and filter |
@@ -43,7 +43,7 @@ Backend tests need PostgreSQL running on port 5434 (`docker compose up -d db`). 
 
 ## Milestone 6 verification record
 
-Checked on 23 December 2026 on Windows (Git Bash), with headless Chrome driven over the Chrome DevTools Protocol against the Vite dev server (`127.0.0.1:5180`), the FastAPI dev server (`127.0.0.1:8010`, version `0.6.0`) and PostgreSQL 17 in Docker (`verityra-db`, port 5434). All checks used the live API and development database, not mocked frontend data.
+Checked on 23 December 2026 on Windows (Git Bash), with headless Chrome driven over the Chrome DevTools Protocol against the Vite dev server (`127.0.0.1:5180`), the FastAPI dev server (`127.0.0.1:8010`, version `0.7.1`) and PostgreSQL 17 in Docker (`verityra-db`, port 5434). All checks used the live API and development database, not mocked frontend data.
 
 ### Automated results
 

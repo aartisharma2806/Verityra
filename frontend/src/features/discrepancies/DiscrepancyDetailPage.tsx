@@ -233,8 +233,7 @@ export function DiscrepancyDetailPage() {
                 </div>
               )}
               <p className="mt-3 text-[11px] leading-5 text-muted">
-                Reviewer identity currently comes from the seeded reviewer user. Authentication and reviewer roles
-                are not implemented yet.
+                Actions are recorded under your signed-in account. Reviewer roles arrive in a later milestone.
               </p>
             </CardContent>
           </Card>

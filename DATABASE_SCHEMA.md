@@ -505,11 +505,17 @@ Seeding does not create candidates, relationships, procurement notices, discrepa
 
 The local development database used for Milestone 6 QA also contains records created through real API and browser checks. These are not part of the seed: entity candidates (2) and reviews (2); 10 relationships (7 proposed, 2 verified, 1 rejected) with 12 evidence rows and 5 review rows; 11 QA-created source records and 25 QA source documents; 25 procurement notices with 26 versions, 47 events, 11 organization links, 6 match reviews, 24 import jobs and 46 import errors; 7 discrepancy findings with 15 evidence rows and 12 review decisions; and 6 QA-created research reports with 18 items. The Milestone 6 QA inventory records the exact IDs and which records came from QA.
 
-## Planned data models (Milestone 7+)
+## Authentication (Milestone 7.1)
 
-Not implemented. These areas are planned:
+Implemented tables:
 
-- **Authentication:** user credentials, sessions and enforced workspace-scoped access rules.
+- `users`: added `password_hash` (nullable Argon2id hash), `email_verified_at`, `last_login_at`. Existing seeded users have no password and cannot sign in.
+- `auth_sessions`: server-side session rows with `user_id`, `refresh_token_hash` (SHA-256, unique), `expires_at`, `revoked_at`, `last_used_at`, `user_agent`, `ip_address`. Cascade delete on user removal.
+- `email_verification_tokens`: single-use token hashes with expiry and `used_at`.
+- `password_reset_tokens`: single-use token hashes with expiry and `used_at`.
+
+Planned for later milestones:
+
 - **Live verification and monitoring:** source verification status, content checksums and live-check records if live sources are added in future.
 - **Report options:** report versioning or PDF export need no schema today; no table exists yet.
 - **Audit log viewer:** no new table; a read API/UI over the existing append-only `audit_logs` table.

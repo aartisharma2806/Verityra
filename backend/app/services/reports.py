@@ -21,6 +21,7 @@ from app.models.discrepancy import DiscrepancyEvidence, DiscrepancyRecord
 from app.models.organization import Organization
 from app.models.procurement import ProcurementNotice
 from app.models.reports import ReportItemType, ReportStatus, ResearchReport, ResearchReportItem
+from app.models.user import User
 from app.schemas.report import (
     ReportCreate,
     ReportDetail,
@@ -40,7 +41,7 @@ from app.services.reviewers import resolve_reviewer
 LIMITATIONS = [
     "Live external source monitoring is not implemented. Evidence is limited to stored records and imported files.",
     "Source verification status is not tracked. An excerpt is a stored source record, not an independently verified fact.",
-    "Authentication and reviewer roles are not implemented. Reviewer identity comes from the seeded reviewer user.",
+    "Authentication is implemented and review attribution uses the authenticated user. Workspace isolation and role-based authorization are pending M7.2.",
     "A system-generated comparison is not a finding of misconduct.",
     "Missing source URLs, dates and excerpts are shown as unavailable and are never invented.",
 ]
@@ -471,7 +472,7 @@ def get_report_or_404(db: Session, report_id: uuid.UUID) -> ResearchReport:
     return report
 
 
-def create_report(db: Session, payload: ReportCreate) -> ReportDetail:
+def create_report(db: Session, payload: ReportCreate, *, actor: User | None = None) -> ReportDetail:
     report = ResearchReport(
         title=payload.title,
         description=payload.description,
@@ -480,7 +481,7 @@ def create_report(db: Session, payload: ReportCreate) -> ReportDetail:
         status=payload.status,
     )
     try:
-        reviewer = resolve_reviewer(db, None)
+        reviewer = resolve_reviewer(db, None, actor=actor)
         report.created_by_id = reviewer.id
     except HTTPException:
         report.created_by_id = None

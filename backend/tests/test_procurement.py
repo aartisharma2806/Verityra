@@ -29,7 +29,7 @@ def _identifier() -> str:
     return f"TEST-{uuid.uuid4().hex[:10].upper()}"
 
 
-def _create_org(client, **overrides) -> dict:
+def _create_org(auth_client, **overrides) -> dict:
     payload = {
         "canonical_name": "Test Organization",
         "registration_identifier": _identifier(),
@@ -37,7 +37,7 @@ def _create_org(client, **overrides) -> dict:
         "sector": "Testing",
     }
     payload.update(overrides)
-    response = client.post(ORG_BASE, json=payload)
+    response = auth_client.post(ORG_BASE, json=payload)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -68,8 +68,8 @@ def _csv_text(rows: list[dict], headers=None) -> str:
     return buffer.getvalue()
 
 
-def test_source_capabilities_report_available_and_unavailable_sources(client):
-    response = client.get(f"{BASE}/sources")
+def test_source_capabilities_report_available_and_unavailable_sources(auth_client):
+    response = auth_client.get(f"{BASE}/sources")
     assert response.status_code == 200
     body = response.json()
     keys = {item["key"]: item for item in body["items"]}
@@ -80,8 +80,8 @@ def test_source_capabilities_report_available_and_unavailable_sources(client):
     assert "monitoring_note" in body
 
 
-def test_monitoring_summary_empty_database(client):
-    response = client.get(f"{BASE}/monitoring/summary")
+def test_monitoring_summary_empty_database(auth_client):
+    response = auth_client.get(f"{BASE}/monitoring/summary")
     assert response.status_code == 200
     body = response.json()
     assert body["total_notices"] == 0
@@ -89,8 +89,8 @@ def test_monitoring_summary_empty_database(client):
     assert body["status_unknown"] == 0
 
 
-def test_create_manual_notice_persists_provenance_and_audit(client, db_session: Session):
-    org = _create_org(client, canonical_name="City of Example", country="Netherlands")
+def test_create_manual_notice_persists_provenance_and_audit(auth_client, db_session: Session):
+    org = _create_org(auth_client, canonical_name="City of Example", country="Netherlands")
     payload = {
         "title": "Road resurfacing framework",
         "reference_number": "REF-1",
@@ -108,7 +108,7 @@ def test_create_manual_notice_persists_provenance_and_audit(client, db_session: 
         "source_url": "https://example.org/notices/1",
         "source_name": "Manual entry",
     }
-    response = client.post(f"{BASE}/notices", json=payload)
+    response = auth_client.post(f"{BASE}/notices", json=payload)
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["title"] == "Road resurfacing framework"
@@ -116,7 +116,7 @@ def test_create_manual_notice_persists_provenance_and_audit(client, db_session: 
     assert body["pending_match_count"] == 0
     assert any(link["match_status"] == "confirmed" for link in body["organization_links"])
 
-    detail = client.get(f"{BASE}/notices/{body['id']}").json()
+    detail = auth_client.get(f"{BASE}/notices/{body['id']}").json()
     fields = {item["field"]: item for item in detail["field_provenance"]}
     assert "title" in fields
     assert fields["title"]["source_name"] == "Manual entry"
@@ -130,28 +130,28 @@ def test_create_manual_notice_persists_provenance_and_audit(client, db_session: 
     assert versions == 1
 
 
-def test_list_notices_filters_and_sorts(client):
-    client.post(
+def test_list_notices_filters_and_sorts(auth_client):
+    auth_client.post(
         f"{BASE}/notices",
         json={"title": "Alpha notice", "source_name": "Manual entry", "notice_status": "open", "category": "Works"},
     )
-    client.post(
+    auth_client.post(
         f"{BASE}/notices",
         json={"title": "Beta notice", "source_name": "Manual entry", "notice_status": "closed", "category": "Services"},
     )
 
-    open_notices = client.get(f"{BASE}/notices", params={"status": "open"}).json()
+    open_notices = auth_client.get(f"{BASE}/notices", params={"status": "open"}).json()
     assert open_notices["total"] == 1
     assert open_notices["items"][0]["title"] == "Alpha notice"
 
-    search = client.get(f"{BASE}/notices", params={"q": "beta"}).json()
+    search = auth_client.get(f"{BASE}/notices", params={"q": "beta"}).json()
     assert search["total"] == 1
 
-    sorted_desc = client.get(f"{BASE}/notices", params={"sort": "title", "order": "desc"}).json()
+    sorted_desc = auth_client.get(f"{BASE}/notices", params={"sort": "title", "order": "desc"}).json()
     assert [item["title"] for item in sorted_desc["items"]] == ["Beta notice", "Alpha notice"]
 
 
-def test_csv_preview_reports_validation_actions_and_duplicates(client):
+def test_csv_preview_reports_validation_actions_and_duplicates(auth_client):
     csv_text = _csv_text(
         [
             {
@@ -180,7 +180,7 @@ def test_csv_preview_reports_validation_actions_and_duplicates(client):
             },
         ]
     )
-    response = client.post(f"{BASE}/imports/csv/preview", json={"csv_text": csv_text, "source_name": "CSV source"})
+    response = auth_client.post(f"{BASE}/imports/csv/preview", json={"csv_text": csv_text, "source_name": "CSV source"})
     assert response.status_code == 200
     body = response.json()
     assert body["total_rows"] == 3
@@ -192,7 +192,7 @@ def test_csv_preview_reports_validation_actions_and_duplicates(client):
     assert any(issue["severity"] == "warning" for row in body["rows"] for issue in row["issues"])
 
 
-def test_csv_import_creates_notices_and_import_job(client, db_session: Session):
+def test_csv_import_creates_notices_and_import_job(auth_client, db_session: Session):
     csv_text = _csv_text(
         [
             {
@@ -210,7 +210,7 @@ def test_csv_import_creates_notices_and_import_job(client, db_session: Session):
             }
         ]
     )
-    response = client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source", "file_name": "notices.csv"})
+    response = auth_client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source", "file_name": "notices.csv"})
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["created_notices"] == 1
@@ -218,16 +218,16 @@ def test_csv_import_creates_notices_and_import_job(client, db_session: Session):
     assert body["job"]["file_name"] == "notices.csv"
 
     job_id = body["job"]["id"]
-    detail = client.get(f"{BASE}/imports/{job_id}").json()
+    detail = auth_client.get(f"{BASE}/imports/{job_id}").json()
     assert detail["total_rows"] == 1
-    errors = client.get(f"{BASE}/imports/{job_id}/errors", params={"severity": "error"}).json()
+    errors = auth_client.get(f"{BASE}/imports/{job_id}/errors", params={"severity": "error"}).json()
     assert errors == []
 
-    jobs = client.get(f"{BASE}/imports").json()
+    jobs = auth_client.get(f"{BASE}/imports").json()
     assert jobs["total"] >= 1
 
 
-def test_csv_repeat_import_updates_changed_fields_and_keeps_missing_values(client):
+def test_csv_repeat_import_updates_changed_fields_and_keeps_missing_values(auth_client):
     first = _csv_text(
         [
             {
@@ -247,11 +247,11 @@ def test_csv_repeat_import_updates_changed_fields_and_keeps_missing_values(clien
             }
         ]
     )
-    client.post(f"{BASE}/imports/csv", json={"csv_text": first, "source_name": "CSV source"})
+    auth_client.post(f"{BASE}/imports/csv", json={"csv_text": first, "source_name": "CSV source"})
 
-    notices = client.get(f"{BASE}/notices", params={"q": "Repeat notice"}).json()["items"]
+    notices = auth_client.get(f"{BASE}/notices", params={"q": "Repeat notice"}).json()["items"]
     notice_id = notices[0]["id"]
-    before = client.get(f"{BASE}/notices/{notice_id}").json()
+    before = auth_client.get(f"{BASE}/notices/{notice_id}").json()
 
     second = _csv_text(
         [
@@ -272,23 +272,23 @@ def test_csv_repeat_import_updates_changed_fields_and_keeps_missing_values(clien
             }
         ]
     )
-    response = client.post(f"{BASE}/imports/csv", json={"csv_text": second, "source_name": "CSV source"})
+    response = auth_client.post(f"{BASE}/imports/csv", json={"csv_text": second, "source_name": "CSV source"})
     assert response.status_code == 201
     body = response.json()
     assert body["updated_notices"] == 1
 
-    after = client.get(f"{BASE}/notices/{notice_id}").json()
+    after = auth_client.get(f"{BASE}/notices/{notice_id}").json()
     assert after["notice_status"] == "closed"
     assert after["category"] == before["category"]
     assert after["description"] == before["description"]
     assert after["estimated_value"] == before["estimated_value"]
     assert after["location"] == before["location"]
 
-    versions = client.get(f"{BASE}/notices/{notice_id}/versions").json()
+    versions = auth_client.get(f"{BASE}/notices/{notice_id}/versions").json()
     assert versions["total"] == 2
 
 
-def test_change_detection_creates_field_changed_events(client):
+def test_change_detection_creates_field_changed_events(auth_client):
     first = _csv_text(
         [
             {
@@ -301,8 +301,8 @@ def test_change_detection_creates_field_changed_events(client):
             }
         ]
     )
-    client.post(f"{BASE}/imports/csv", json={"csv_text": first, "source_name": "CSV source"})
-    notice_id = client.get(f"{BASE}/notices", params={"q": "Changing notice"}).json()["items"][0]["id"]
+    auth_client.post(f"{BASE}/imports/csv", json={"csv_text": first, "source_name": "CSV source"})
+    notice_id = auth_client.get(f"{BASE}/notices", params={"q": "Changing notice"}).json()["items"][0]["id"]
 
     second = _csv_text(
         [
@@ -316,21 +316,21 @@ def test_change_detection_creates_field_changed_events(client):
             }
         ]
     )
-    client.post(f"{BASE}/imports/csv", json={"csv_text": second, "source_name": "CSV source"})
+    auth_client.post(f"{BASE}/imports/csv", json={"csv_text": second, "source_name": "CSV source"})
 
-    events = client.get(f"{BASE}/notices/{notice_id}/events").json()["items"]
+    events = auth_client.get(f"{BASE}/notices/{notice_id}/events").json()["items"]
     event_types = [event["event_type"] for event in events]
     assert "field_changed" in event_types
     changed_fields = {event["field_name"] for event in events if event["event_type"] == "field_changed"}
     assert "notice_status" in changed_fields
     assert "estimated_value" in changed_fields
 
-    history = client.get(f"{BASE}/notices/{notice_id}/history").json()
+    history = auth_client.get(f"{BASE}/notices/{notice_id}/history").json()
     assert len(history["versions"]) == 2
     assert len(history["events"]) >= 3
 
 
-def test_date_only_deadline_stores_end_of_day_with_warning(client):
+def test_date_only_deadline_stores_end_of_day_with_warning(auth_client):
     csv_text = _csv_text(
         [
             {
@@ -341,48 +341,48 @@ def test_date_only_deadline_stores_end_of_day_with_warning(client):
             }
         ]
     )
-    preview = client.post(f"{BASE}/imports/csv/preview", json={"csv_text": csv_text, "source_name": "CSV source"}).json()
+    preview = auth_client.post(f"{BASE}/imports/csv/preview", json={"csv_text": csv_text, "source_name": "CSV source"}).json()
     assert any(issue["field"] == "submission_deadline" and issue["severity"] == "warning" for issue in preview["issues"] + [issue for row in preview["rows"] for issue in row["issues"]])
 
-    client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
-    notice = client.get(f"{BASE}/notices", params={"q": "Deadline notice"}).json()["items"][0]
-    detail = client.get(f"{BASE}/notices/{notice['id']}").json()
+    auth_client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
+    notice = auth_client.get(f"{BASE}/notices", params={"q": "Deadline notice"}).json()["items"][0]
+    detail = auth_client.get(f"{BASE}/notices/{notice['id']}").json()
     assert "23:59:59" in detail["submission_deadline"]
 
 
-def test_csv_import_rejects_missing_title_column(client):
-    response = client.post(
+def test_csv_import_rejects_missing_title_column(auth_client):
+    response = auth_client.post(
         f"{BASE}/imports/csv",
         json={"csv_text": "reference_number\nREF-X\n", "source_name": "CSV source"},
     )
     assert response.status_code == 422
 
 
-def test_csv_import_rejects_too_many_rows(client):
+def test_csv_import_rejects_too_many_rows(auth_client):
     rows = [{"title": f"Notice {index}"} for index in range(501)]
     csv_text = _csv_text(rows)
-    response = client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
+    response = auth_client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
     assert response.status_code == 422
 
 
-def test_duplicate_source_key_is_not_imported_twice(client):
+def test_duplicate_source_key_is_not_imported_twice(auth_client):
     csv_text = _csv_text(
         [
             {"title": "Dup notice", "reference_number": "REF-DUP", "source_identifier": "SRC-DUP"},
             {"title": "Dup notice again", "reference_number": "REF-DUP", "source_identifier": "SRC-DUP"},
         ]
     )
-    response = client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
+    response = auth_client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
     assert response.status_code == 201
     body = response.json()
     assert body["created_notices"] == 1
     assert body["created_notices"] == 1
 
 
-def test_match_review_confirms_and_rejects_and_is_final(client, db_session: Session):
+def test_match_review_confirms_and_rejects_and_is_final(auth_client, db_session: Session):
     db_session.add(User(email="reviewer@example.org", full_name="Test Reviewer"))
     db_session.commit()
-    org = _create_org(client, canonical_name="Matched Organization")
+    org = _create_org(auth_client, canonical_name="Matched Organization")
     csv_text = _csv_text(
         [
             {
@@ -394,32 +394,32 @@ def test_match_review_confirms_and_rejects_and_is_final(client, db_session: Sess
             }
         ]
     )
-    client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
-    notice = client.get(f"{BASE}/notices", params={"q": "Matched notice"}).json()["items"][0]
-    detail = client.get(f"{BASE}/notices/{notice['id']}").json()
+    auth_client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
+    notice = auth_client.get(f"{BASE}/notices", params={"q": "Matched notice"}).json()["items"][0]
+    detail = auth_client.get(f"{BASE}/notices/{notice['id']}").json()
     assert detail["pending_match_count"] >= 1
     link = next(link for link in detail["organization_links"] if link["match_status"] == "proposed")
 
-    confirm = client.post(
+    confirm = auth_client.post(
         f"{BASE}/notices/{notice['id']}/links/{link['id']}/review",
         json={"decision": "confirm", "review_notes": "Confirmed by test"},
     )
     assert confirm.status_code == 200, confirm.text
     assert confirm.json()["link"]["match_status"] == "confirmed"
 
-    repeat = client.post(
+    repeat = auth_client.post(
         f"{BASE}/notices/{notice['id']}/links/{link['id']}/review",
         json={"decision": "reject"},
     )
     assert repeat.status_code == 409
 
-    events = client.get(f"{BASE}/notices/{notice['id']}/events").json()["items"]
+    events = auth_client.get(f"{BASE}/notices/{notice['id']}/events").json()["items"]
     assert any(event["event_type"] == "match_reviewed" for event in events)
 
 
-def test_organization_linked_procurement_activity(client):
-    org = _create_org(client, canonical_name="Linked Organization")
-    client.post(
+def test_organization_linked_procurement_activity(auth_client):
+    org = _create_org(auth_client, canonical_name="Linked Organization")
+    auth_client.post(
         f"{BASE}/notices",
         json={
             "title": "Linked notice",
@@ -428,54 +428,54 @@ def test_organization_linked_procurement_activity(client):
             "issuing_organization_name": org["canonical_name"],
         },
     )
-    response = client.get(f"/api/v1/organizations/{org['id']}/procurement-notices")
+    response = auth_client.get(f"/api/v1/organizations/{org['id']}/procurement-notices")
     assert response.status_code == 200
     body = response.json()
     assert body["total"] == 1
     assert body["items"][0]["title"] == "Linked notice"
 
-    missing = client.get(f"/api/v1/organizations/{MISSING_ID}/procurement-notices")
+    missing = auth_client.get(f"/api/v1/organizations/{MISSING_ID}/procurement-notices")
     assert missing.status_code == 404
 
 
-def test_global_timeline_and_notice_timeline(client):
-    client.post(f"{BASE}/notices", json={"title": "Timeline notice", "source_name": "Manual entry"})
-    notice = client.get(f"{BASE}/notices", params={"q": "Timeline notice"}).json()["items"][0]
+def test_global_timeline_and_notice_timeline(auth_client):
+    auth_client.post(f"{BASE}/notices", json={"title": "Timeline notice", "source_name": "Manual entry"})
+    notice = auth_client.get(f"{BASE}/notices", params={"q": "Timeline notice"}).json()["items"][0]
 
-    global_timeline = client.get(f"{BASE}/timeline").json()
+    global_timeline = auth_client.get(f"{BASE}/timeline").json()
     assert global_timeline["total"] >= 1
 
-    filtered = client.get(f"{BASE}/timeline", params={"notice_id": notice["id"]}).json()
+    filtered = auth_client.get(f"{BASE}/timeline", params={"notice_id": notice["id"]}).json()
     assert filtered["total"] >= 1
     assert all(item["notice_id"] == notice["id"] for item in filtered["items"])
 
-    organization_events = client.get(f"{BASE}/notices/{notice['id']}/events").json()
+    organization_events = auth_client.get(f"{BASE}/notices/{notice['id']}/events").json()
     assert organization_events["total"] >= 1
 
 
-def test_notice_detail_and_versions_for_missing_notice(client):
-    assert client.get(f"{BASE}/notices/{MISSING_ID}").status_code == 404
-    assert client.get(f"{BASE}/notices/{MISSING_ID}/versions").status_code == 404
-    assert client.get(f"{BASE}/notices/{MISSING_ID}/history").status_code == 404
-    assert client.get(f"{BASE}/notices/{MISSING_ID}/events").status_code == 404
+def test_notice_detail_and_versions_for_missing_notice(auth_client):
+    assert auth_client.get(f"{BASE}/notices/{MISSING_ID}").status_code == 404
+    assert auth_client.get(f"{BASE}/notices/{MISSING_ID}/versions").status_code == 404
+    assert auth_client.get(f"{BASE}/notices/{MISSING_ID}/history").status_code == 404
+    assert auth_client.get(f"{BASE}/notices/{MISSING_ID}/events").status_code == 404
 
 
-def test_manual_duplicate_source_key_returns_conflict(client):
+def test_manual_duplicate_source_key_returns_conflict(auth_client):
     payload = {
         "title": "Manual dup",
         "source_name": "Manual entry",
         "source_identifier": "MAN-DUP",
     }
-    first = client.post(f"{BASE}/notices", json=payload)
+    first = auth_client.post(f"{BASE}/notices", json=payload)
     assert first.status_code == 201
-    second = client.post(f"{BASE}/notices", json=payload)
+    second = auth_client.post(f"{BASE}/notices", json=payload)
     assert second.status_code == 409
 
 
-def test_match_review_reject_path(client, db_session: Session):
+def test_match_review_reject_path(auth_client, db_session: Session):
     db_session.add(User(email="reviewer2@example.org", full_name="Test Reviewer Two"))
     db_session.commit()
-    org = _create_org(client, canonical_name="Reject Organization")
+    org = _create_org(auth_client, canonical_name="Reject Organization")
     csv_text = _csv_text(
         [
             {
@@ -486,13 +486,44 @@ def test_match_review_reject_path(client, db_session: Session):
             }
         ]
     )
-    client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
-    notice = client.get(f"{BASE}/notices", params={"q": "Reject notice"}).json()["items"][0]
-    detail = client.get(f"{BASE}/notices/{notice['id']}").json()
+    auth_client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
+    notice = auth_client.get(f"{BASE}/notices", params={"q": "Reject notice"}).json()["items"][0]
+    detail = auth_client.get(f"{BASE}/notices/{notice['id']}").json()
     link = next(link for link in detail["organization_links"] if link["match_status"] == "proposed")
-    response = client.post(
+    response = auth_client.post(
         f"{BASE}/notices/{notice['id']}/links/{link['id']}/review",
         json={"decision": "reject", "review_notes": "Rejected by test"},
     )
     assert response.status_code == 200
     assert response.json()["link"]["match_status"] == "rejected"
+
+
+def test_match_review_rejects_another_users_id(auth_client, db_session: Session):
+    other = User(email="other-reviewer@example.org", full_name="Other Reviewer")
+    db_session.add(other)
+    db_session.commit()
+    org = _create_org(auth_client, canonical_name="Impersonation Match Organization")
+    csv_text = _csv_text(
+        [
+            {
+                "title": "Impersonation notice",
+                "reference_number": "REF-IMP",
+                "source_identifier": "SRC-IMP",
+                "issuing_organization_name": org["canonical_name"],
+            }
+        ]
+    )
+    auth_client.post(f"{BASE}/imports/csv", json={"csv_text": csv_text, "source_name": "CSV source"})
+    notice = auth_client.get(f"{BASE}/notices", params={"q": "Impersonation notice"}).json()["items"][0]
+    detail = auth_client.get(f"{BASE}/notices/{notice['id']}").json()
+    link = next(link for link in detail["organization_links"] if link["match_status"] == "proposed")
+
+    response = auth_client.post(
+        f"{BASE}/notices/{notice['id']}/links/{link['id']}/review",
+        json={"decision": "confirm", "reviewer_id": str(other.id)},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "You can only record reviews as your own account."
+    refreshed = auth_client.get(f"{BASE}/notices/{notice['id']}").json()
+    same_link = next(item for item in refreshed["organization_links"] if item["id"] == link["id"])
+    assert same_link["match_status"] == "proposed"

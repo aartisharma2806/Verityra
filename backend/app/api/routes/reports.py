@@ -8,9 +8,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params
 from app.core.database import get_db
 from app.models.reports import ReportStatus
+from app.models.user import User
 from app.schemas.report import (
     ReportCreate,
     ReportDetail,
@@ -23,6 +24,7 @@ from app.services import reports as service
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 DbSession = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
 
 
@@ -44,8 +46,8 @@ def list_reports(
     status_code=status.HTTP_201_CREATED,
     summary="Create a research report",
 )
-def create_report(payload: ReportCreate, db: DbSession) -> ReportDetail:
-    return service.create_report(db, payload)
+def create_report(payload: ReportCreate, db: DbSession, current_user: CurrentUser) -> ReportDetail:
+    return service.create_report(db, payload, actor=current_user)
 
 
 @router.get("/{report_id}", response_model=ReportDetail, summary="Retrieve a research report")

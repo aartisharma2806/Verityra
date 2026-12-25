@@ -4,7 +4,7 @@
 
 Base URL: `http://127.0.0.1:8010`
 
-API version: `0.6.0`
+API version: `0.7.1`
 
 The frontend calls the organization, entity resolution, relationship, procurement, evidence, discrepancy and report endpoints. All of these are implemented. Authentication is not built yet: the API has no sign-in, sessions or role checks. All endpoints are open on localhost.
 
@@ -33,7 +33,7 @@ CORS: allowed origins come from `CORS_ORIGINS` (default `http://127.0.0.1:5180,h
 Liveness check. Does not touch the database.
 
 ```json
-{ "status": "ok", "service": "verityra-api", "version": "0.6.0" }
+{ "status": "ok", "service": "verityra-api", "version": "0.7.1" }
 ```
 
 ### `GET /health/ready`
@@ -904,18 +904,29 @@ Common codes:
 | `422` | Invalid input, query or ID, self-link, disabled relationship type, invalid source record or evidence, invalid evidence type, invalid report item reference, or duplicate report item |
 | `503` | Database unavailable (`/health/ready`) |
 
-## Planned endpoints (Milestone 7+)
+## Authentication (Milestone 7.1)
 
-Not implemented. Planned areas:
+Implemented endpoints under `/api/v1/auth`:
 
-- Authentication: sign-in, sign-out, current user and session, plus role checks.
-- Workspace and member management.
-- Settings and audit log queries.
-- Live source connectors, live source verification and background monitoring jobs.
-- PDF report export, plus report deletion or versioning.
+- `POST /auth/register` (public) - create an account with email, full name and password. Returns an access token and sets the refresh cookie.
+- `POST /auth/login` (public) - sign in with email and password.
+- `POST /auth/refresh` (public, cookie) - exchange the refresh cookie for a new access token and rotated refresh cookie.
+- `POST /auth/logout` (authenticated) - revoke the current session and clear the cookie.
+- `GET /auth/me` (authenticated) - current user, memberships and verification state.
+- `POST /auth/verify-email` (public) - confirm an email address with a single-use token.
+- `POST /auth/resend-verification` (authenticated) - send a new verification token.
+- `POST /auth/password-reset` (public) - request a password reset message. Always returns the same message.
+- `POST /auth/password-reset/confirm` (public) - set a new password using a single-use token.
+
+All business endpoints under `/api/v1` now require a valid bearer access token (`Authorization: Bearer <token>`). `/health` and `/health/ready` remain public.
+
+Session design: short-lived JWT access token (HS256, kept in memory by the client) plus an opaque refresh token in an HttpOnly, path-scoped cookie. Refresh tokens are stored as SHA-256 hashes in `auth_sessions`; rotation occurs on refresh and revocation on logout or password reset.
+
+Development email: verification and reset tokens are delivered through a console sender by default (printed to the backend log) unless `AUTH_EMAIL_PROVIDER=smtp` and a real provider are configured. `AUTH_REQUIRE_EMAIL_VERIFICATION` defaults to false so the development flow stays usable.
 
 Not implemented limitations that apply to current endpoints:
 
-- Authentication and role-based authorization do not exist; reviewer identity falls back to the seeded reviewer Idris Bello.
+- Workspace tenancy and role-based authorization beyond the authenticated user are deferred to M7.2. Reviewer identity defaults to the authenticated user when no explicit `reviewer_id` is supplied.
+- Email delivery requires a configured provider; the console sender is development only.
 - Evidence Explorer merges up to 3,000 rows per type in memory; large-dataset performance has not been validated.
 - Source verification status is not tracked; URLs are stored values, not fetched or checked live.
