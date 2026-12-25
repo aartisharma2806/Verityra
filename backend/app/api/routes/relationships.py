@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, get_current_user, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params, require_workspace_roles
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.models.relationship import (
@@ -16,7 +16,7 @@ from app.models.relationship import (
     RelationshipStatus,
     RelationshipType,
 )
-from app.models.user import User
+from app.models.user import User, WorkspaceRole
 from app.schemas.relationship import (
     GraphResponse,
     RelationshipCreate,
@@ -38,6 +38,8 @@ organization_router = APIRouter(prefix="/organizations", tags=["relationships"])
 DbSession = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
+DataAccess = [Depends(require_workspace_roles(WorkspaceRole.ADMIN, WorkspaceRole.ANALYST))]
+ReviewAccess = [Depends(require_workspace_roles(WorkspaceRole.ADMIN, WorkspaceRole.REVIEWER))]
 _MAX_GRAPH_DEPTH = max(1, int(get_settings().relationship_graph_max_depth))
 
 
@@ -65,8 +67,8 @@ def list_relationship_types() -> RelationshipTypeListResponse:
 
 
 @router.get("/summary", response_model=RelationshipStats, summary="Relationship counts by status")
-def relationship_summary(db: DbSession) -> RelationshipStats:
-    return service.get_stats(db)
+def relationship_summary(workspace_id: uuid.UUID, db: DbSession) -> RelationshipStats:
+    return service.get_stats(db, workspace_id)
 
 
 @router.get(
@@ -80,6 +82,7 @@ def relationship_summary(db: DbSession) -> RelationshipStats:
     responses={404: {"description": "Organization not found"}},
 )
 def get_relationship_graph(
+    workspace_id: uuid.UUID,
     db: DbSession,
     organization_id: Annotated[
         uuid.UUID | None, Query(description="Focus organization for a local graph expansion.")
@@ -97,6 +100,7 @@ def get_relationship_graph(
 ) -> GraphResponse:
     return service.get_graph(
         db,
+        workspace_id=workspace_id,
         organization_id=organization_id,
         depth=depth,
         status_filter=relationship_status,
@@ -119,13 +123,20 @@ def get_relationship_graph(
         409: {"description": "Duplicate relationship or duplicate evidence"},
         422: {"description": "Validation error, self-link or disabled relationship type"},
     },
+    dependencies=DataAccess,
 )
-def create_relationship(payload: RelationshipCreate, db: DbSession) -> RelationshipDetail:
-    return service.create_relationship(db, payload)
+def create_relationship(
+    workspace_id: uuid.UUID,
+    payload: RelationshipCreate,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> RelationshipDetail:
+    return service.create_relationship(db, workspace_id, payload, actor=current_user)
 
 
 @router.get("", response_model=RelationshipListResponse, summary="List relationships")
 def list_relationships(
+    workspace_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
     relationship_status: Annotated[
@@ -141,6 +152,7 @@ def list_relationships(
 ) -> RelationshipListResponse:
     return service.list_relationships(
         db,
+        workspace_id=workspace_id,
         page=pagination.page,
         page_size=pagination.page_size,
         status_filter=relationship_status,
@@ -156,8 +168,10 @@ def list_relationships(
     summary="Retrieve relationship details",
     responses={404: {"description": "Relationship not found"}},
 )
-def get_relationship(relationship_id: uuid.UUID, db: DbSession) -> RelationshipDetail:
-    return service.get_relationship_detail(db, relationship_id)
+def get_relationship(
+    workspace_id: uuid.UUID, relationship_id: uuid.UUID, db: DbSession
+) -> RelationshipDetail:
+    return service.get_relationship_detail(db, workspace_id, relationship_id)
 
 
 @router.get(
@@ -167,9 +181,9 @@ def get_relationship(relationship_id: uuid.UUID, db: DbSession) -> RelationshipD
     responses={404: {"description": "Relationship not found"}},
 )
 def list_relationship_reviews(
-    relationship_id: uuid.UUID, db: DbSession
+    workspace_id: uuid.UUID, relationship_id: uuid.UUID, db: DbSession
 ) -> RelationshipReviewListResponse:
-    return service.list_relationship_reviews(db, relationship_id)
+    return service.list_relationship_reviews(db, workspace_id, relationship_id)
 
 
 @router.post(
@@ -183,15 +197,23 @@ def list_relationship_reviews(
         409: {"description": "Relationship is not proposed, or the source record is already attached"},
         422: {"description": "Source record does not belong to either organization or excerpt is missing"},
     },
+    dependencies=DataAccess,
 )
 def add_relationship_evidence(
-    relationship_id: uuid.UUID, payload: RelationshipEvidenceCreate, db: DbSession
+    workspace_id: uuid.UUID,
+    relationship_id: uuid.UUID,
+    payload: RelationshipEvidenceCreate,
+    db: DbSession,
+    current_user: CurrentUser,
 ) -> RelationshipDetail:
-    return service.add_relationship_evidence(db, relationship_id, payload)
+    return service.add_relationship_evidence(
+        db, workspace_id, relationship_id, payload, actor=current_user
+    )
 
 
 def _decide(
     db: Session,
+    workspace_id: uuid.UUID,
     actor: User,
     relationship_id: uuid.UUID,
     decision: RelationshipReviewDecision,
@@ -199,6 +221,7 @@ def _decide(
 ) -> RelationshipDetail:
     return service.decide_relationship(
         db,
+        workspace_id,
         relationship_id,
         decision,
         review_notes=payload.review_notes,
@@ -216,14 +239,18 @@ def _decide(
         404: {"description": "Relationship or reviewer not found"},
         409: {"description": "Relationship is already verified or rejected, or no reviewer exists"},
     },
+    dependencies=DataAccess,
 )
 def submit_relationship(
+    workspace_id: uuid.UUID,
     relationship_id: uuid.UUID,
     payload: RelationshipReviewRequest,
     db: DbSession,
     current_user: CurrentUser,
 ) -> RelationshipDetail:
-    return _decide(db, current_user, relationship_id, RelationshipReviewDecision.SUBMIT_FOR_REVIEW, payload)
+    return _decide(
+        db, workspace_id, current_user, relationship_id, RelationshipReviewDecision.SUBMIT_FOR_REVIEW, payload
+    )
 
 
 @router.post(
@@ -235,14 +262,16 @@ def submit_relationship(
         404: {"description": "Relationship or reviewer not found"},
         409: {"description": "No supporting evidence, relationship is final, or no reviewer exists"},
     },
+    dependencies=ReviewAccess,
 )
 def verify_relationship(
+    workspace_id: uuid.UUID,
     relationship_id: uuid.UUID,
     payload: RelationshipReviewRequest,
     db: DbSession,
     current_user: CurrentUser,
 ) -> RelationshipDetail:
-    return _decide(db, current_user, relationship_id, RelationshipReviewDecision.VERIFY, payload)
+    return _decide(db, workspace_id, current_user, relationship_id, RelationshipReviewDecision.VERIFY, payload)
 
 
 @router.post(
@@ -253,14 +282,16 @@ def verify_relationship(
         404: {"description": "Relationship or reviewer not found"},
         409: {"description": "Relationship is final, or no reviewer exists"},
     },
+    dependencies=ReviewAccess,
 )
 def reject_relationship(
+    workspace_id: uuid.UUID,
     relationship_id: uuid.UUID,
     payload: RelationshipReviewRequest,
     db: DbSession,
     current_user: CurrentUser,
 ) -> RelationshipDetail:
-    return _decide(db, current_user, relationship_id, RelationshipReviewDecision.REJECT, payload)
+    return _decide(db, workspace_id, current_user, relationship_id, RelationshipReviewDecision.REJECT, payload)
 
 
 @organization_router.get(
@@ -270,6 +301,7 @@ def reject_relationship(
     responses={404: {"description": "Organization not found"}},
 )
 def list_organization_relationships(
+    workspace_id: uuid.UUID,
     organization_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
@@ -283,6 +315,7 @@ def list_organization_relationships(
 ) -> RelationshipListResponse:
     return service.get_organization_relationships(
         db,
+        workspace_id,
         organization_id,
         page=pagination.page,
         page_size=pagination.page_size,

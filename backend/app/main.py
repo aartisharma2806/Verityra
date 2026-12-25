@@ -20,7 +20,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 
 APP_NAME = "Verityra API"
-APP_VERSION = "0.7.1"
+APP_VERSION = "0.7.2"
 
 
 def create_app() -> FastAPI:
@@ -31,8 +31,8 @@ def create_app() -> FastAPI:
         version=APP_VERSION,
         description=(
             "Evidence-backed organization intelligence API. "
-            "Milestone 7.1: account authentication with Argon2id passwords, "
-            "short-lived access tokens and revocable refresh sessions."
+            "Milestone 7.2: workspace isolation, role-based authorization "
+            "and authenticated review and audit attribution."
         ),
         docs_url="/api/docs",
         redoc_url=None,

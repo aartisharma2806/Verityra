@@ -1,4 +1,4 @@
-"""Organization queries and write operations."""
+"""Organization queries and write operations, scoped to one workspace."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models.evidence import SourceRecord, SourceType
 from app.models.organization import Organization, OrganizationAlias, OrganizationStatus
+from app.models.user import User
 from app.schemas.evidence import SourceRecordListResponse, SourceRecordRead
 from app.schemas.organization import (
     OrganizationAliasListResponse,
@@ -47,7 +48,10 @@ def escape_like(value: str) -> str:
 def _alias_count_expression():
     return (
         select(func.count(OrganizationAlias.id))
-        .where(OrganizationAlias.organization_id == Organization.id)
+        .where(
+            OrganizationAlias.organization_id == Organization.id,
+            OrganizationAlias.workspace_id == Organization.workspace_id,
+        )
         .correlate(Organization)
         .scalar_subquery()
     )
@@ -56,7 +60,10 @@ def _alias_count_expression():
 def _source_count_expression():
     return (
         select(func.count(SourceRecord.id))
-        .where(SourceRecord.organization_id == Organization.id)
+        .where(
+            SourceRecord.organization_id == Organization.id,
+            SourceRecord.workspace_id == Organization.workspace_id,
+        )
         .correlate(Organization)
         .scalar_subquery()
     )
@@ -86,11 +93,12 @@ def _to_read(organization: Organization, alias_count: int, source_count: int) ->
 
 def _filter_conditions(
     *,
+    workspace_id: uuid.UUID,
     country: str | None = None,
     sector: str | None = None,
     status_filter: OrganizationStatus | None = None,
 ) -> list:
-    conditions = []
+    conditions = [Organization.workspace_id == workspace_id]
     if country and country.strip():
         conditions.append(func.lower(Organization.country) == country.strip().lower())
     if sector and sector.strip():
@@ -100,15 +108,30 @@ def _filter_conditions(
     return conditions
 
 
-def get_organization_or_404(db: Session, organization_id: uuid.UUID) -> Organization:
-    organization = db.get(Organization, organization_id)
+def get_organization_or_404(
+    db: Session, workspace_id: uuid.UUID, organization_id: uuid.UUID
+) -> Organization:
+    organization = db.scalar(
+        select(Organization).where(
+            Organization.id == organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    )
     if organization is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
     return organization
 
 
-def _identifier_taken(db: Session, identifier: str, exclude_id: uuid.UUID | None = None) -> bool:
-    stmt = select(Organization.id).where(func.lower(Organization.registration_identifier) == identifier.lower())
+def _identifier_taken(
+    db: Session,
+    workspace_id: uuid.UUID,
+    identifier: str,
+    exclude_id: uuid.UUID | None = None,
+) -> bool:
+    stmt = select(Organization.id).where(
+        Organization.workspace_id == workspace_id,
+        func.lower(Organization.registration_identifier) == identifier.lower(),
+    )
     if exclude_id is not None:
         stmt = stmt.where(Organization.id != exclude_id)
     return db.scalar(stmt.limit(1)) is not None
@@ -117,6 +140,7 @@ def _identifier_taken(db: Session, identifier: str, exclude_id: uuid.UUID | None
 def list_organizations(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     country: str | None = None,
@@ -125,7 +149,9 @@ def list_organizations(
     sort: Literal["name", "created_at"] = "name",
     order: Literal["asc", "desc"] = "asc",
 ) -> OrganizationListResponse:
-    conditions = _filter_conditions(country=country, sector=sector, status_filter=status_filter)
+    conditions = _filter_conditions(
+        workspace_id=workspace_id, country=country, sector=sector, status_filter=status_filter
+    )
     total = db.scalar(select(func.count()).select_from(Organization).where(*conditions)) or 0
 
     if sort == "created_at":
@@ -155,10 +181,10 @@ def list_organizations(
     return OrganizationListResponse(items=items, **_page_meta(total, page, page_size))
 
 
-def _search_conditions(q: str) -> list:
+def _search_conditions(q: str, workspace_id: uuid.UUID) -> list:
     normalized = " ".join(q.split()).lower()
     tokens = normalized.split(" ")
-    conditions = []
+    conditions = [Organization.workspace_id == workspace_id]
     for token in tokens:
         if not token:
             continue
@@ -169,6 +195,7 @@ def _search_conditions(q: str) -> list:
             select(OrganizationAlias.id)
             .where(
                 OrganizationAlias.organization_id == Organization.id,
+                OrganizationAlias.workspace_id == Organization.workspace_id,
                 OrganizationAlias.alias.ilike(pattern, escape=LIKE_ESCAPE),
             )
             .correlate(Organization)
@@ -192,6 +219,7 @@ def _search_conditions(q: str) -> list:
 def search_organizations(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     q: str,
     page: int,
     page_size: int,
@@ -210,6 +238,7 @@ def search_organizations(
         select(OrganizationAlias.id)
         .where(
             OrganizationAlias.organization_id == Organization.id,
+            OrganizationAlias.workspace_id == Organization.workspace_id,
             OrganizationAlias.alias.ilike(full_pattern, escape=LIKE_ESCAPE),
         )
         .correlate(Organization)
@@ -219,6 +248,7 @@ def search_organizations(
         select(OrganizationAlias.alias)
         .where(
             OrganizationAlias.organization_id == Organization.id,
+            OrganizationAlias.workspace_id == Organization.workspace_id,
             OrganizationAlias.alias.ilike(full_pattern, escape=LIKE_ESCAPE),
         )
         .order_by(func.length(OrganizationAlias.alias), OrganizationAlias.alias)
@@ -237,9 +267,15 @@ def search_organizations(
         else_=4,
     )
 
-    conditions = _search_conditions(q) + _filter_conditions(
-        country=country, sector=sector, status_filter=status_filter
-    )
+    conditions = _search_conditions(q, workspace_id) + [
+        condition
+        for condition in _filter_conditions(
+            workspace_id=workspace_id, country=country, sector=sector, status_filter=status_filter
+        )
+        if condition is not None
+    ]
+    # _filter_conditions already includes workspace_id; keep only one copy.
+    conditions = list(dict.fromkeys(conditions))
     total = db.scalar(select(func.count()).select_from(Organization).where(*conditions)) or 0
 
     stmt = (
@@ -297,14 +333,23 @@ def _matched_on(
     return "name"
 
 
-def create_organization(db: Session, payload: OrganizationCreate) -> OrganizationRead:
-    if payload.registration_identifier and _identifier_taken(db, payload.registration_identifier):
+def create_organization(
+    db: Session,
+    workspace_id: uuid.UUID,
+    payload: OrganizationCreate,
+    *,
+    actor: User,
+) -> OrganizationRead:
+    if payload.registration_identifier and _identifier_taken(
+        db, workspace_id, payload.registration_identifier
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An organization with this registration identifier already exists.",
         )
 
     organization = Organization(
+        workspace_id=workspace_id,
         canonical_name=payload.canonical_name,
         registration_identifier=payload.registration_identifier,
         identifier_type=payload.identifier_type,
@@ -316,7 +361,13 @@ def create_organization(db: Session, payload: OrganizationCreate) -> Organizatio
         status=payload.status,
     )
     for alias in payload.aliases:
-        organization.aliases.append(OrganizationAlias(alias=alias.alias, alias_type=alias.alias_type))
+        organization.aliases.append(
+            OrganizationAlias(
+                workspace_id=workspace_id,
+                alias=alias.alias,
+                alias_type=alias.alias_type,
+            )
+        )
     db.add(organization)
     try:
         db.flush()
@@ -327,6 +378,8 @@ def create_organization(db: Session, payload: OrganizationCreate) -> Organizatio
             entity_id=organization.id,
             summary=f"Organization created: {organization.canonical_name}",
             details={"canonical_name": organization.canonical_name, "alias_count": len(payload.aliases)},
+            workspace_id=workspace_id,
+            actor_user_id=actor.id,
         )
         db.commit()
     except IntegrityError:
@@ -339,8 +392,15 @@ def create_organization(db: Session, payload: OrganizationCreate) -> Organizatio
     return _to_read(organization, len(payload.aliases), 0)
 
 
-def update_organization(db: Session, organization_id: uuid.UUID, payload: OrganizationUpdate) -> OrganizationRead:
-    organization = get_organization_or_404(db, organization_id)
+def update_organization(
+    db: Session,
+    workspace_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    payload: OrganizationUpdate,
+    *,
+    actor: User,
+) -> OrganizationRead:
+    organization = get_organization_or_404(db, workspace_id, organization_id)
     changes: dict[str, dict[str, str | None]] = {}
 
     for field in UPDATABLE_FIELDS:
@@ -351,7 +411,7 @@ def update_organization(db: Session, organization_id: uuid.UUID, payload: Organi
         if new_value == old_value:
             continue
         if field == "registration_identifier" and new_value is not None:
-            if _identifier_taken(db, new_value, exclude_id=organization.id):
+            if _identifier_taken(db, workspace_id, new_value, exclude_id=organization.id):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="An organization with this registration identifier already exists.",
@@ -371,6 +431,8 @@ def update_organization(db: Session, organization_id: uuid.UUID, payload: Organi
                 entity_id=organization.id,
                 summary=f"Organization updated: {organization.canonical_name}",
                 details={"changed_fields": changes},
+                workspace_id=workspace_id,
+                actor_user_id=actor.id,
             )
             db.commit()
         except IntegrityError:
@@ -382,17 +444,24 @@ def update_organization(db: Session, organization_id: uuid.UUID, payload: Organi
         db.refresh(organization)
 
     counts = db.execute(
-        select(_alias_count_expression(), _source_count_expression()).where(Organization.id == organization.id)
+        select(_alias_count_expression(), _source_count_expression()).where(
+            Organization.id == organization.id, Organization.workspace_id == workspace_id
+        )
     ).one()
     return _to_read(organization, counts[0], counts[1])
 
 
-def list_aliases(db: Session, organization_id: uuid.UUID) -> OrganizationAliasListResponse:
-    get_organization_or_404(db, organization_id)
+def list_aliases(
+    db: Session, workspace_id: uuid.UUID, organization_id: uuid.UUID
+) -> OrganizationAliasListResponse:
+    get_organization_or_404(db, workspace_id, organization_id)
     aliases = (
         db.scalars(
             select(OrganizationAlias)
-            .where(OrganizationAlias.organization_id == organization_id)
+            .where(
+                OrganizationAlias.organization_id == organization_id,
+                OrganizationAlias.workspace_id == workspace_id,
+            )
             .order_by(func.lower(OrganizationAlias.alias).asc(), OrganizationAlias.id.asc())
         ).all()
     )
@@ -404,14 +473,18 @@ def list_aliases(db: Session, organization_id: uuid.UUID) -> OrganizationAliasLi
 
 def list_source_records(
     db: Session,
+    workspace_id: uuid.UUID,
     organization_id: uuid.UUID,
     *,
     page: int,
     page_size: int,
     source_type: SourceType | None = None,
 ) -> SourceRecordListResponse:
-    get_organization_or_404(db, organization_id)
-    conditions = [SourceRecord.organization_id == organization_id]
+    get_organization_or_404(db, workspace_id, organization_id)
+    conditions = [
+        SourceRecord.organization_id == organization_id,
+        SourceRecord.workspace_id == workspace_id,
+    ]
     if source_type is not None:
         conditions.append(SourceRecord.source_type == source_type)
 
@@ -432,10 +505,14 @@ def list_source_records(
     )
 
 
-def get_organization_detail(db: Session, organization_id: uuid.UUID) -> OrganizationRead:
-    organization = get_organization_or_404(db, organization_id)
+def get_organization_detail(
+    db: Session, workspace_id: uuid.UUID, organization_id: uuid.UUID
+) -> OrganizationRead:
+    organization = get_organization_or_404(db, workspace_id, organization_id)
     counts = db.execute(
-        select(_alias_count_expression(), _source_count_expression()).where(Organization.id == organization.id)
+        select(_alias_count_expression(), _source_count_expression()).where(
+            Organization.id == organization.id, Organization.workspace_id == workspace_id
+        )
     ).one()
     return _to_read(organization, counts[0], counts[1])
 

@@ -106,8 +106,10 @@ def test_organization_constraints_and_indexes(migrated_engine):
         indexes = {index["name"] for index in inspector.get_indexes("organizations")}
 
     assert any(
-        constraint["column_names"] == ["registration_identifier"] for constraint in unique_constraints
+        constraint["column_names"] == ["workspace_id", "registration_identifier"]
+        for constraint in unique_constraints
     )
+    assert "ix_organizations_workspace_id" in indexes
     assert "ck_organizations_name_not_blank" in check_constraints
     assert "ck_organizations_website_scheme" in check_constraints
     assert "ix_organizations_canonical_name" in indexes
@@ -124,11 +126,17 @@ def test_foreign_keys_and_alias_constraints(migrated_engine):
         member_uniques = inspector.get_unique_constraints("workspace_members")
         audit_fks = inspector.get_foreign_keys("audit_logs")
 
-    source_fk_map = {fk["constrained_columns"][0]: fk for fk in source_record_fks}
-    assert source_fk_map["organization_id"]["referred_table"] == "organizations"
-    assert source_fk_map["organization_id"]["options"].get("ondelete") == "CASCADE"
-    assert source_fk_map["source_document_id"]["referred_table"] == "source_documents"
-    assert source_fk_map["source_document_id"]["options"].get("ondelete") == "SET NULL"
+    source_fks = {
+        tuple(fk["constrained_columns"]): fk for fk in source_record_fks
+    }
+    assert ("workspace_id",) in source_fks
+    org_fk = source_fks[("organization_id", "workspace_id")]
+    assert org_fk["referred_table"] == "organizations"
+    assert org_fk["referred_columns"] == ["id", "workspace_id"]
+    assert org_fk["options"].get("ondelete") == "CASCADE"
+    document_fk = source_fks[("source_document_id", "workspace_id")]
+    assert document_fk["referred_table"] == "source_documents"
+    assert document_fk["options"].get("ondelete", "").startswith("SET NULL")
 
     assert any(
         constraint["column_names"] == ["organization_id", "alias"] for constraint in alias_uniques
@@ -162,9 +170,21 @@ def test_relationship_constraints_and_foreign_keys(migrated_engine):
     assert "ck_relationships_description_not_blank" in relationship_checks
     assert any(
         constraint["column_names"]
-        == ["source_organization_id", "target_organization_id", "relationship_type"]
+        == [
+            "workspace_id",
+            "source_organization_id",
+            "target_organization_id",
+            "relationship_type",
+        ]
         for constraint in relationship_uniques
     )
+    relationship_fk_map = {
+        tuple(fk["constrained_columns"]): fk for fk in relationship_fks
+    }
+    assert relationship_fk_map[("source_organization_id", "workspace_id")]["referred_columns"] == [
+        "id",
+        "workspace_id",
+    ]
     assert all(fk["options"].get("ondelete") == "RESTRICT" for fk in relationship_fks)
 
     assert "ck_relationship_evidence_source_url_scheme" in evidence_checks
@@ -174,16 +194,18 @@ def test_relationship_constraints_and_foreign_keys(migrated_engine):
         constraint["column_names"] == ["relationship_id", "source_record_id"]
         for constraint in evidence_uniques
     )
-    evidence_fk_map = {fk["constrained_columns"][0]: fk for fk in evidence_fks}
-    assert evidence_fk_map["relationship_id"]["referred_table"] == "relationships"
-    assert evidence_fk_map["relationship_id"]["options"].get("ondelete") == "RESTRICT"
-    assert evidence_fk_map["source_record_id"]["options"].get("ondelete") == "RESTRICT"
-    assert evidence_fk_map["source_document_id"]["options"].get("ondelete") == "SET NULL"
+    evidence_fk_map = {
+        tuple(fk["constrained_columns"]): fk for fk in evidence_fks
+    }
+    assert evidence_fk_map[("relationship_id", "workspace_id")]["referred_table"] == "relationships"
+    assert evidence_fk_map[("relationship_id", "workspace_id")]["options"].get("ondelete") == "RESTRICT"
+    assert evidence_fk_map[("source_record_id", "workspace_id")]["options"].get("ondelete") == "RESTRICT"
+    assert evidence_fk_map[("source_document_id", "workspace_id")]["options"].get("ondelete", "").startswith("SET NULL")
 
     assert "ck_relationship_reviews_notes_not_blank" in review_checks
-    review_fk_map = {fk["constrained_columns"][0]: fk for fk in review_fks}
-    assert review_fk_map["relationship_id"]["referred_table"] == "relationships"
-    assert review_fk_map["reviewer_id"]["referred_table"] == "users"
+    review_fk_map = {tuple(fk["constrained_columns"]): fk for fk in review_fks}
+    assert review_fk_map[("relationship_id", "workspace_id")]["referred_table"] == "relationships"
+    assert review_fk_map[("reviewer_id",)]["referred_table"] == "users"
     assert all(fk["options"].get("ondelete") == "RESTRICT" for fk in review_fks)
 
 

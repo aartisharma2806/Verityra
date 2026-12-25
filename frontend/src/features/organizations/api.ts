@@ -58,8 +58,35 @@ function extractErrorMessage(payload: unknown, status: number): string {
 
 interface RequestOptions {
   signal?: AbortSignal;
-  method?: 'GET' | 'POST' | 'PATCH';
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
+}
+
+let activeWorkspaceId: string | null = null;
+
+/** Set the workspace UUID used to prefix every business API request. */
+export function setActiveWorkspaceId(workspaceId: string | null): void {
+  activeWorkspaceId = workspaceId;
+}
+
+export function getActiveWorkspaceId(): string | null {
+  return activeWorkspaceId;
+}
+
+function resolveRequestPath(path: string): string {
+  if (
+    path === '/auth' ||
+    path.startsWith('/auth/') ||
+    path === '/workspaces' ||
+    path.startsWith('/workspaces/')
+  ) {
+    return path;
+  }
+  if (!activeWorkspaceId) {
+    throw new ApiError('Select a workspace before loading workspace data.', 0);
+  }
+  const suffix = path.startsWith('/') ? path : `/${path}`;
+  return `/workspaces/${encodeURIComponent(activeWorkspaceId)}${suffix}`;
 }
 
 let refreshInFlight: Promise<string | null> | null = null;
@@ -102,8 +129,9 @@ export async function apiRequest<T>(
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(options.body);
   }
+  const requestPath = resolveRequestPath(path);
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    response = await fetch(`${API_BASE_URL}${requestPath}`, {
       method,
       signal: options.signal,
       headers,

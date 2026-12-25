@@ -334,6 +334,7 @@ def _seed_organizations(db: Session) -> tuple[int, int]:
 
         organization = Organization(
             id=organization_id,
+            workspace_id=workspace_id,
             canonical_name=item["canonical_name"],
             registration_identifier=item["registration_identifier"],
             identifier_type=item["identifier_type"],
@@ -347,6 +348,7 @@ def _seed_organizations(db: Session) -> tuple[int, int]:
             organization.aliases.append(
                 OrganizationAlias(
                     id=demo_id("alias", f"{item['key']}:{alias_text}"),
+                    workspace_id=workspace_id,
                     alias=alias_text,
                     alias_type=alias_type,
                 )
@@ -360,6 +362,7 @@ def _seed_organizations(db: Session) -> tuple[int, int]:
             db.add(
                 SourceDocument(
                     id=document_id,
+                    workspace_id=workspace_id,
                     title=title_template.format(name=item["canonical_name"]),
                     source_name=f"{source_name} (demo)",
                     document_type=document_type,
@@ -371,6 +374,7 @@ def _seed_organizations(db: Session) -> tuple[int, int]:
             db.add(
                 SourceRecord(
                     id=demo_id("source-record", f"{item['key']}:{record_index}"),
+                    workspace_id=workspace_id,
                     organization_id=organization_id,
                     source_document_id=document_id,
                     source_name=f"{source_name} (demo)",

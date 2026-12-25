@@ -87,7 +87,9 @@ def _pair_order(first: uuid.UUID, second: uuid.UUID) -> tuple[uuid.UUID, uuid.UU
     return (first, second) if str(first) < str(second) else (second, first)
 
 
-def generate_candidates(db: Session) -> CandidateGenerateResponse:
+def generate_candidates(
+    db: Session, workspace_id: uuid.UUID, *, actor: User
+) -> CandidateGenerateResponse:
     """Create candidate pairs from blocking keys. Existing pairs are never changed."""
     settings = get_settings()
     weights = _weights_from_settings()
@@ -97,6 +99,7 @@ def generate_candidates(db: Session) -> CandidateGenerateResponse:
     organizations = db.scalars(
         select(Organization)
         .options(selectinload(Organization.aliases))
+        .where(Organization.workspace_id == workspace_id)
         .order_by(Organization.id.asc())
     ).all()
 
@@ -135,7 +138,11 @@ def generate_candidates(db: Session) -> CandidateGenerateResponse:
 
     existing_pairs: set[tuple[uuid.UUID, uuid.UUID]] = {
         (row[0], row[1])
-        for row in db.execute(select(EntityCandidate.organization_a_id, EntityCandidate.organization_b_id)).all()
+        for row in db.execute(
+            select(EntityCandidate.organization_a_id, EntityCandidate.organization_b_id).where(
+                EntityCandidate.workspace_id == workspace_id
+            )
+        ).all()
     }
 
     pairs_evaluated = 0
@@ -172,6 +179,7 @@ def generate_candidates(db: Session) -> CandidateGenerateResponse:
         scored["blocking_reasons"] = blocking_reasons
 
         candidate = EntityCandidate(
+            workspace_id=workspace_id,
             organization_a_id=org_a_id,
             organization_b_id=org_b_id,
             match_score=scored["score"],
@@ -196,6 +204,8 @@ def generate_candidates(db: Session) -> CandidateGenerateResponse:
                 "pairs_evaluated": pairs_evaluated,
                 "threshold": threshold,
             },
+            workspace_id=workspace_id,
+            actor_user_id=actor.id,
         )
 
     try:
@@ -380,11 +390,16 @@ def _to_detail(candidate: EntityCandidate) -> CandidateDetail:
     )
 
 
-def get_candidate_or_404(db: Session, candidate_id: uuid.UUID) -> EntityCandidate:
+def get_candidate_or_404(
+    db: Session, workspace_id: uuid.UUID, candidate_id: uuid.UUID
+) -> EntityCandidate:
     candidate = db.scalars(
         _candidate_query()
         .options(selectinload(EntityCandidate.reviews).joinedload(EntityReview.reviewer))
-        .where(EntityCandidate.id == candidate_id)
+        .where(
+            EntityCandidate.id == candidate_id,
+            EntityCandidate.workspace_id == workspace_id,
+        )
     ).unique().first()
     if candidate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
@@ -394,6 +409,7 @@ def get_candidate_or_404(db: Session, candidate_id: uuid.UUID) -> EntityCandidat
 def list_candidates(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     status_filter: ReviewStatus | None = None,
@@ -401,7 +417,7 @@ def list_candidates(
     sort: Literal["score", "created_at"] = "score",
     order: Literal["asc", "desc"] = "desc",
 ) -> CandidateListResponse:
-    conditions = []
+    conditions = [EntityCandidate.workspace_id == workspace_id]
     if status_filter is not None:
         conditions.append(EntityCandidate.review_status == status_filter)
     if min_score is not None:
@@ -433,9 +449,11 @@ def list_candidates(
     )
 
 
-def get_stats(db: Session) -> CandidateStats:
+def get_stats(db: Session, workspace_id: uuid.UUID) -> CandidateStats:
     rows = db.execute(
-        select(EntityCandidate.review_status, func.count()).group_by(EntityCandidate.review_status)
+        select(EntityCandidate.review_status, func.count())
+        .where(EntityCandidate.workspace_id == workspace_id)
+        .group_by(EntityCandidate.review_status)
     ).all()
     counts = {review_status: count for review_status, count in rows}
     total = sum(counts.values())
@@ -448,12 +466,16 @@ def get_stats(db: Session) -> CandidateStats:
     )
 
 
-def get_candidate_detail(db: Session, candidate_id: uuid.UUID) -> CandidateDetail:
-    return _to_detail(get_candidate_or_404(db, candidate_id))
+def get_candidate_detail(
+    db: Session, workspace_id: uuid.UUID, candidate_id: uuid.UUID
+) -> CandidateDetail:
+    return _to_detail(get_candidate_or_404(db, workspace_id, candidate_id))
 
 
-def get_candidate_explanation(db: Session, candidate_id: uuid.UUID) -> ExplanationResponse:
-    detail = get_candidate_detail(db, candidate_id)
+def get_candidate_explanation(
+    db: Session, workspace_id: uuid.UUID, candidate_id: uuid.UUID
+) -> ExplanationResponse:
+    detail = get_candidate_detail(db, workspace_id, candidate_id)
     return ExplanationResponse(
         candidate_id=detail.id,
         match_score=detail.match_score,
@@ -472,14 +494,24 @@ def get_candidate_explanation(db: Session, candidate_id: uuid.UUID) -> Explanati
     )
 
 
-def list_reviews(db: Session, candidate_id: uuid.UUID) -> ReviewListResponse:
-    candidate = db.get(EntityCandidate, candidate_id)
+def list_reviews(
+    db: Session, workspace_id: uuid.UUID, candidate_id: uuid.UUID
+) -> ReviewListResponse:
+    candidate = db.scalar(
+        select(EntityCandidate.id).where(
+            EntityCandidate.id == candidate_id,
+            EntityCandidate.workspace_id == workspace_id,
+        )
+    )
     if candidate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
     reviews = db.scalars(
         select(EntityReview)
         .options(joinedload(EntityReview.reviewer))
-        .where(EntityReview.candidate_id == candidate_id)
+        .where(
+            EntityReview.candidate_id == candidate_id,
+            EntityReview.workspace_id == workspace_id,
+        )
         .order_by(EntityReview.created_at.desc(), EntityReview.id.desc())
     ).all()
     return ReviewListResponse(items=[_review_read(review) for review in reviews], total=len(reviews))
@@ -487,16 +519,22 @@ def list_reviews(db: Session, candidate_id: uuid.UUID) -> ReviewListResponse:
 
 def decide_candidate(
     db: Session,
+    workspace_id: uuid.UUID,
     candidate_id: uuid.UUID,
     decision: ReviewDecision,
     *,
     review_notes: str | None = None,
     reviewer_id: uuid.UUID | None = None,
-    actor: User | None = None,
+    actor: User,
 ) -> CandidateDetail:
     """Record a reviewer decision in one transaction. Organizations are never changed."""
     candidate = db.scalars(
-        select(EntityCandidate).where(EntityCandidate.id == candidate_id).with_for_update()
+        select(EntityCandidate)
+        .where(
+            EntityCandidate.id == candidate_id,
+            EntityCandidate.workspace_id == workspace_id,
+        )
+        .with_for_update()
     ).first()
     if candidate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
@@ -519,6 +557,7 @@ def decide_candidate(
     new_status = DECISION_TO_STATUS[decision]
 
     review = EntityReview(
+        workspace_id=workspace_id,
         candidate_id=candidate.id,
         reviewer_id=reviewer.id,
         decision=decision,
@@ -546,6 +585,7 @@ def decide_candidate(
             "reviewer_id": str(reviewer.id),
             "review_notes": review_notes,
         },
+        workspace_id=workspace_id,
         actor_user_id=reviewer.id,
     )
 
@@ -559,4 +599,4 @@ def decide_candidate(
         ) from None
 
     db.expire_all()
-    return get_candidate_detail(db, candidate_id)
+    return get_candidate_detail(db, workspace_id, candidate_id)

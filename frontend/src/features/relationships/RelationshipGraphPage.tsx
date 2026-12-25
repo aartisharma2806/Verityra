@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
+import { useWorkspace } from '../../app/workspace';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent } from '../../components/ui/Card';
@@ -123,6 +124,7 @@ function LegendSample({ status }: { status: RelationshipStatus }) {
 }
 
 export function RelationshipGraphPage() {
+  const { canWriteData } = useWorkspace();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const statusParam = searchParams.get('status') ?? '';
@@ -415,10 +417,12 @@ export function RelationshipGraphPage() {
             and proposed links stay separate from verified facts.
           </p>
         </div>
-        <Button size="md" onClick={() => setAddOpen(true)} className="w-full sm:w-auto">
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          Add relationship
-        </Button>
+        {canWriteData ? (
+          <Button size="md" onClick={() => setAddOpen(true)} className="w-full sm:w-auto">
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add relationship
+          </Button>
+        ) : null}
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -702,8 +706,8 @@ export function RelationshipGraphPage() {
                     icon={Network}
                     title={hasFilters ? 'No relationships in this view' : 'No relationships yet'}
                     description={emptyDescription}
-                    actionLabel={hasFilters ? 'Clear filters' : 'Add relationship'}
-                    onAction={hasFilters ? clearFilters : () => setAddOpen(true)}
+                    actionLabel={hasFilters ? 'Clear filters' : canWriteData ? 'Add relationship' : undefined}
+                    onAction={hasFilters ? clearFilters : canWriteData ? () => setAddOpen(true) : undefined}
                   />
                 ) : (
                   <GraphCanvas
@@ -758,7 +762,7 @@ export function RelationshipGraphPage() {
       </div>
 
       <AddRelationshipDialog
-        open={addOpen}
+        open={addOpen && canWriteData}
         onOpenChange={setAddOpen}
         types={types}
         onCreated={handleCreated}

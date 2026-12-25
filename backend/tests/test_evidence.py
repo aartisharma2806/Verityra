@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models.evidence import DocumentType, SourceDocument, SourceRecord, SourceType
 from app.models.organization import AliasType, OrganizationAlias
+from tests.conftest import organization_workspace_id
 
 BASE = "/api/v1/evidence"
 ORG_BASE = "/api/v1/organizations"
@@ -47,9 +48,11 @@ def _add_record(
     extracted_fields: dict | None = None,
     name_suffix: str = "",
 ) -> tuple[SourceDocument | None, SourceRecord]:
+    workspace_id = organization_workspace_id(db_session, organization_id)
     document = None
     if with_document:
         document = SourceDocument(
+            workspace_id=workspace_id,
             title=f"Registry filing — Evidence {name_suffix}",
             source_name=source_name,
             document_type=DocumentType.REGISTRY_FILING,
@@ -60,6 +63,7 @@ def _add_record(
         db_session.add(document)
         db_session.flush()
     record = SourceRecord(
+        workspace_id=workspace_id,
         organization_id=uuid.UUID(organization_id),
         source_document_id=document.id if document is not None else None,
         source_name=source_name,
@@ -116,6 +120,7 @@ def test_evidence_list_filters_search_and_pagination(auth_client, db_session: Se
         name_suffix="gamma",
     )
     alias = OrganizationAlias(
+        workspace_id=organization_workspace_id(db_session, org["id"]),
         organization_id=uuid.UUID(org["id"]),
         alias="Pagination Evidence Org Trading",
         alias_type=AliasType.TRADING_NAME,

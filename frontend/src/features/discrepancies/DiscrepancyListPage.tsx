@@ -6,6 +6,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { EmptyState, ErrorState, Skeleton } from '../../components/ui/States';
+import { useWorkspace } from '../../app/workspace';
 import { formatCount, formatIsoDateTime } from '../../lib/format';
 import { Pagination } from '../organizations/Pagination';
 import { useApiQuery, useDebouncedValue } from '../organizations/hooks';
@@ -37,6 +38,7 @@ function Stat({ label, value }: { label: string; value: number }) {
 }
 
 export function DiscrepancyListPage() {
+  const { canWriteData } = useWorkspace();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [status, setStatus] = useState<'' | DiscrepancyStatus>('');
@@ -111,10 +113,12 @@ export function DiscrepancyListPage() {
             not a claim of wrongdoing. Every review decision is recorded.
           </p>
         </div>
-        <Button onClick={runDetection} disabled={detecting} className="self-start">
-          <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-          {detecting ? 'Running detection…' : 'Run detection'}
-        </Button>
+        {canWriteData ? (
+          <Button onClick={runDetection} disabled={detecting} className="self-start">
+            <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+            {detecting ? 'Running detection…' : 'Run detection'}
+          </Button>
+        ) : null}
       </div>
 
       {error ? (
@@ -231,8 +235,8 @@ export function DiscrepancyListPage() {
                   ? 'Clear a filter to see stored findings, or run detection again.'
                   : 'Run detection to compare stored values. Source records need extracted field values to produce a comparison.'
               }
-              actionLabel={hasFilters ? 'Clear filters' : 'Run detection'}
-              onAction={hasFilters ? clearFilters : runDetection}
+              actionLabel={hasFilters ? 'Clear filters' : canWriteData ? 'Run detection' : undefined}
+              onAction={hasFilters ? clearFilters : canWriteData ? runDetection : undefined}
             />
           ) : (
             <>

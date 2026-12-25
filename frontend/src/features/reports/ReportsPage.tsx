@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Inbox, Plus, Search } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import { useWorkspace } from '../../app/workspace';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
@@ -39,6 +40,7 @@ interface DraftItem {
 const EMPTY_ITEM: DraftItem = { item_type: 'organization', item_ref: '', note: '' };
 
 export function ReportsPage() {
+  const { canWriteData } = useWorkspace();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
@@ -147,13 +149,15 @@ export function ReportsPage() {
             source-linked snapshot. Export a print-friendly copy at any time.
           </p>
         </div>
-        <Button onClick={() => setShowCreate((value) => !value)} className="self-start">
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {showCreate ? 'Close form' : 'New report'}
-        </Button>
+        {canWriteData ? (
+          <Button onClick={() => setShowCreate((value) => !value)} className="self-start">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {showCreate ? 'Close form' : 'New report'}
+          </Button>
+        ) : null}
       </div>
 
-      {showCreate ? (
+      {showCreate && canWriteData ? (
         <Card className="mt-4">
           <CardHeader
             title="Create a research report"
@@ -397,14 +401,16 @@ export function ReportsPage() {
                   ? 'Clear a filter to see saved reports.'
                   : 'Create a report to capture findings and source references.'
               }
-              actionLabel={hasFilters ? 'Clear filters' : 'New report'}
+              actionLabel={hasFilters ? 'Clear filters' : canWriteData ? 'New report' : undefined}
               onAction={
                 hasFilters
                   ? () => {
                       setQuery('');
                       setStatus('');
                     }
-                  : () => setShowCreate(true)
+                  : canWriteData
+                    ? () => setShowCreate(true)
+                    : undefined
               }
             />
           ) : (

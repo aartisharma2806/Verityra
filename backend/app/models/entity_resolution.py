@@ -11,7 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
-    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Numeric,
     String,
@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, WorkspaceOwnedMixin
 
 
 class ReviewStatus(str, PyEnum):
@@ -51,20 +51,18 @@ def _string_enum(enum_cls: type[PyEnum], name: str, length: int = 30) -> Enum:
     )
 
 
-class EntityCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class EntityCandidate(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """A potential duplicate pair of organizations. Never merges the records."""
 
     __tablename__ = "entity_candidates"
 
     organization_a_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     organization_b_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -87,7 +85,25 @@ class EntityCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("organization_a_id", "organization_b_id", name="uq_entity_candidates_pair"),
+        UniqueConstraint("id", "workspace_id", name="uq_entity_candidates_id_workspace"),
+        UniqueConstraint(
+            "workspace_id",
+            "organization_a_id",
+            "organization_b_id",
+            name="uq_entity_candidates_pair",
+        ),
+        ForeignKeyConstraint(
+            ["organization_a_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_entity_candidates_org_a_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["organization_b_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_entity_candidates_org_b_workspace",
+        ),
         CheckConstraint("organization_a_id <> organization_b_id", name="ck_entity_candidates_distinct_orgs"),
         # The pair is always stored in a fixed order so reversed duplicates cannot exist.
         CheckConstraint("organization_a_id < organization_b_id", name="ck_entity_candidates_ordered_pair"),
@@ -97,23 +113,27 @@ class EntityCandidate(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint("btrim(match_explanation) <> ''", name="ck_entity_candidates_explanation_not_blank"),
         Index("ix_entity_candidates_status_score", "review_status", "match_score"),
+        Index(
+            "ix_entity_candidates_workspace_status_score",
+            "workspace_id",
+            "review_status",
+            "match_score",
+        ),
     )
 
 
-class EntityReview(UUIDPrimaryKeyMixin, Base):
+class EntityReview(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """Append-only reviewer decision on a candidate pair."""
 
     __tablename__ = "entity_reviews"
 
     candidate_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("entity_candidates.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     reviewer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -133,9 +153,27 @@ class EntityReview(UUIDPrimaryKeyMixin, Base):
     reviewer = relationship("User")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["candidate_id", "workspace_id"],
+            ["entity_candidates.id", "entity_candidates.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_entity_reviews_candidate_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["reviewer_id"],
+            ["users.id"],
+            ondelete="RESTRICT",
+            name="entity_reviews_reviewer_id_fkey",
+        ),
         CheckConstraint(
             "review_notes IS NULL OR btrim(review_notes) <> ''",
             name="ck_entity_reviews_notes_not_blank",
         ),
         Index("ix_entity_reviews_candidate_created", "candidate_id", "created_at"),
+        Index(
+            "ix_entity_reviews_workspace_candidate_created",
+            "workspace_id",
+            "candidate_id",
+            "created_at",
+        ),
     )

@@ -60,8 +60,7 @@ def register_user(db: Session, *, email: str, full_name: str, password: str) -> 
     db.flush()
 
     # Give each new account a private, empty workspace. Registration must not
-    # attach new users to the shared demo workspace. Workspace isolation is not
-    # enforced until M7.2, so business records remain globally accessible.
+    # attach new users to a shared demo workspace.
     workspace = Workspace(
         name=f"{user.full_name.strip()[:150]}'s workspace",
         slug=f"personal-{user.id.hex}",

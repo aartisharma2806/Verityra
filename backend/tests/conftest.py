@@ -29,6 +29,34 @@ from app.services.email import EmailMessage, get_email_sender
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
+BUSINESS_PREFIXES = (
+    "/api/v1/organizations",
+    "/api/v1/entity-candidates",
+    "/api/v1/relationships",
+    "/api/v1/procurement",
+    "/api/v1/evidence",
+    "/api/v1/discrepancies",
+    "/api/v1/reports",
+)
+
+
+class WorkspaceTestClient(TestClient):
+    """Test client that maps legacy business paths to the active workspace.
+
+    Existing M1-M6 tests keep their path constants. The request still goes to
+    the real workspace-scoped route and authentication is never bypassed.
+    """
+
+    workspace_id: uuid.UUID | None = None
+
+    def request(self, method, url, *args, **kwargs):
+        if self.workspace_id is not None and isinstance(url, str):
+            for prefix in BUSINESS_PREFIXES:
+                if url == prefix or url.startswith(prefix + "/") or url.startswith(prefix + "?"):
+                    url = f"/api/v1/workspaces/{self.workspace_id}{url[len('/api/v1'):]}"
+                    break
+        return super().request(method, url, *args, **kwargs)
+
 
 def _resolve_test_database_url() -> str:
     override = os.getenv("TEST_DATABASE_URL")
@@ -145,9 +173,17 @@ def client(
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_email_sender] = lambda: email_outbox
-    with TestClient(app) as test_client:
+    with WorkspaceTestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+def organization_workspace_id(db_session: Session, organization_id: str | uuid.UUID) -> uuid.UUID:
+    from app.models.organization import Organization
+
+    organization = db_session.get(Organization, uuid.UUID(str(organization_id)))
+    assert organization is not None
+    return organization.workspace_id
 
 
 TEST_PASSWORD = "Verityra-Test-Password-1"
@@ -163,5 +199,7 @@ def auth_client(client: TestClient) -> TestClient:
         json={"email": email, "full_name": TEST_USER_NAME, "password": TEST_PASSWORD},
     )
     assert response.status_code == 201, response.text
-    client.headers.update({"Authorization": f"Bearer {response.json()['access_token']}"})
+    body = response.json()
+    client.headers.update({"Authorization": f"Bearer {body['access_token']}"})
+    client.workspace_id = uuid.UUID(body["user"]["memberships"][0]["workspace_id"])
     return client

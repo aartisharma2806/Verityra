@@ -7,7 +7,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { EmptyState, ErrorState } from '../../components/ui/States';
-import { useWorkspace } from '../../app/workspace';
+import { useWorkspace, workspaceRoleLabel } from '../../app/workspace';
 import { formatDateTime } from '../../lib/format';
 import { DiscrepanciesCard } from './DiscrepanciesCard';
 import { EvidenceUpdatesCard } from './EvidenceUpdatesCard';
@@ -19,11 +19,13 @@ import { useOverviewData } from './useOverviewData';
 
 function PageHeading({
   workspaceName,
+  roleLabel,
   lastUpdated,
   onReload,
   reloading,
 }: {
   workspaceName: string;
+  roleLabel: string;
   lastUpdated: Date | null;
   onReload: () => void;
   reloading: boolean;
@@ -36,6 +38,7 @@ function PageHeading({
             Intelligence Overview
           </h1>
           <Badge tone="lavender">Demo data</Badge>
+          <Badge tone="outline">{roleLabel}</Badge>
         </div>
         <p className="mt-1.5 max-w-2xl text-[13.5px] leading-6 text-muted">
           A summary of organizations, review work, procurement notices and evidence in{' '}
@@ -63,7 +66,7 @@ function PageHeading({
 
 export function OverviewPage() {
   const { workspace } = useWorkspace();
-  const { status, data, lastUpdated, reload } = useOverviewData(workspace.id);
+  const { status, data, lastUpdated, reload } = useOverviewData(workspace?.id ?? '');
   const isReady = status === 'ready' && data !== null;
 
   const kpiCards = useMemo(() => {
@@ -82,7 +85,8 @@ export function OverviewPage() {
   return (
     <div className="min-w-0">
       <PageHeading
-        workspaceName={workspace.name}
+        workspaceName={workspace?.name ?? ''}
+        roleLabel={workspace ? workspaceRoleLabel(workspace.role) : ''}
         lastUpdated={lastUpdated}
         onReload={reload}
         reloading={status === 'loading'}

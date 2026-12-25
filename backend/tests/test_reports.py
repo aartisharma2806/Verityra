@@ -58,7 +58,9 @@ def _fixture(auth_client, db_session: Session) -> dict:
     )
     assert notice_response.status_code == 201, notice_response.text
     notice = notice_response.json()
+    workspace_id = auth_client.workspace_id
     document = SourceDocument(
+        workspace_id=workspace_id,
         title="Registry filing — Report Fixture Org",
         source_name="Registry extract",
         document_type=DocumentType.REGISTRY_FILING,
@@ -67,6 +69,7 @@ def _fixture(auth_client, db_session: Session) -> dict:
     db_session.add(document)
     db_session.flush()
     record = SourceRecord(
+        workspace_id=workspace_id,
         organization_id=uuid.UUID(org["id"]),
         source_document_id=document.id,
         source_name="Registry extract",
@@ -80,6 +83,7 @@ def _fixture(auth_client, db_session: Session) -> dict:
     db_session.commit()
 
     second = SourceRecord(
+        workspace_id=workspace_id,
         organization_id=uuid.UUID(org["id"]),
         source_document_id=None,
         source_name="Official gazette",

@@ -20,6 +20,7 @@ from app.models.relationship import (
     RelationshipType,
 )
 from app.models.user import User
+from tests.conftest import organization_workspace_id
 
 BASE = "/api/v1/relationships"
 ORGS = "/api/v1/organizations"
@@ -55,9 +56,11 @@ def _source_record(
     with_document: bool = True,
     document_url: str | None = None,
 ) -> SourceRecord:
+    workspace_id = organization_workspace_id(db_session, organization_id)
     document_id = None
     if with_document:
         document = SourceDocument(
+            workspace_id=workspace_id,
             title="Registry filing for relationship test",
             source_name=f"{source_name} document",
             document_type=DocumentType.REGISTRY_FILING,
@@ -68,6 +71,7 @@ def _source_record(
         db_session.flush()
         document_id = document.id
     record = SourceRecord(
+        workspace_id=workspace_id,
         organization_id=uuid.UUID(organization_id),
         source_document_id=document_id,
         source_name=source_name,
@@ -447,8 +451,10 @@ def test_database_constraints_block_duplicates_self_links_and_reversed_shared_ad
     target_id = uuid.UUID(target["id"])
     low_id, high_id = (source_id, target_id) if str(source_id) < str(target_id) else (target_id, source_id)
 
+    workspace_id = auth_client.workspace_id
     db_session.add(
         Relationship(
+            workspace_id=workspace_id,
             source_organization_id=source_id,
             target_organization_id=target_id,
             relationship_type=RelationshipType.OWNERSHIP,
@@ -467,6 +473,7 @@ def test_database_constraints_block_duplicates_self_links_and_reversed_shared_ad
 
     _expect_integrity_error(
         Relationship(
+            workspace_id=workspace_id,
             source_organization_id=source_id,
             target_organization_id=target_id,
             relationship_type=RelationshipType.OWNERSHIP,
@@ -475,6 +482,7 @@ def test_database_constraints_block_duplicates_self_links_and_reversed_shared_ad
     )
     _expect_integrity_error(
         Relationship(
+            workspace_id=workspace_id,
             source_organization_id=source_id,
             target_organization_id=source_id,
             relationship_type=RelationshipType.OWNERSHIP,
@@ -483,6 +491,7 @@ def test_database_constraints_block_duplicates_self_links_and_reversed_shared_ad
     )
     _expect_integrity_error(
         Relationship(
+            workspace_id=workspace_id,
             source_organization_id=high_id,
             target_organization_id=low_id,
             relationship_type=RelationshipType.SHARED_ADDRESS,
@@ -604,6 +613,7 @@ def test_missing_evidence_blocks_creation_and_verification(auth_client, db_sessi
     # Even a row inserted without evidence (for example by an old import) cannot be verified
     # and must never report itself as verified.
     bare = Relationship(
+        workspace_id=auth_client.workspace_id,
         source_organization_id=uuid.UUID(source["id"]),
         target_organization_id=uuid.UUID(target["id"]),
         relationship_type=RelationshipType.OWNERSHIP,

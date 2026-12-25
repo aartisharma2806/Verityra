@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Check, X, Inbox } from 'lucide-react';
 
+import { useWorkspace } from '../../app/workspace';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
@@ -12,6 +13,7 @@ import { formatDateTime, formatMoney, noticeStatusLabel, noticeStatusTone } from
 import type { NoticeDetail, NoticeEvent, NoticeVersion } from './types';
 
 export function NoticeDetailPage() {
+  const { canReview } = useWorkspace();
   const { noticeId } = useParams();
   const id = noticeId ?? '';
   const [message, setMessage] = useState<string | null>(null);
@@ -114,7 +116,7 @@ export function NoticeDetailPage() {
                         {link.match_status}
                       </Badge>
                     </div>
-                    {link.match_status === 'proposed' ? (
+                    {link.match_status === 'proposed' && canReview ? (
                       <div className="mt-2 flex gap-2">
                         <Button size="sm" disabled={reviewing === link.id} onClick={() => handleReview(link.id, 'confirm')}>
                           <Check className="h-3.5 w-3.5" aria-hidden="true" /> Confirm
@@ -123,6 +125,10 @@ export function NoticeDetailPage() {
                           <X className="h-3.5 w-3.5" aria-hidden="true" /> Reject
                         </Button>
                       </div>
+                    ) : link.match_status === 'proposed' ? (
+                      <p className="mt-2 text-[11px] leading-4 text-muted">
+                        Match review requires the Reviewer or Admin role.
+                      </p>
                     ) : null}
                   </li>
                 ))}

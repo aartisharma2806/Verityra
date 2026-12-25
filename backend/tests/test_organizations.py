@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models.audit import AuditLog
 from app.models.evidence import DocumentType, SourceDocument, SourceRecord, SourceType
+from tests.conftest import organization_workspace_id
 
 BASE = "/api/v1/organizations"
 MISSING_ID = "00000000-0000-0000-0000-000000000000"
@@ -396,7 +397,9 @@ def test_list_aliases_errors(auth_client):
 
 def _add_source_records(db_session: Session, organization_id: str) -> None:
     org_id = uuid.UUID(organization_id)
+    workspace_id = organization_workspace_id(db_session, organization_id)
     document = SourceDocument(
+        workspace_id=workspace_id,
         title="Registry filing 2026",
         source_name="Test Registry",
         document_type=DocumentType.REGISTRY_FILING,
@@ -409,6 +412,7 @@ def _add_source_records(db_session: Session, organization_id: str) -> None:
     db_session.add_all(
         [
             SourceRecord(
+                workspace_id=workspace_id,
                 organization_id=org_id,
                 source_document_id=document.id,
                 source_name="Test Registry",
@@ -419,6 +423,7 @@ def _add_source_records(db_session: Session, organization_id: str) -> None:
                 excerpt="Registration details for the test organization.",
             ),
             SourceRecord(
+                workspace_id=workspace_id,
                 organization_id=org_id,
                 source_name="Procurement notices portal",
                 source_type=SourceType.PROCUREMENT,

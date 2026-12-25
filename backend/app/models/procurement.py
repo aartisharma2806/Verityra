@@ -21,7 +21,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
-    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -35,7 +35,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, WorkspaceOwnedMixin
 
 
 class ProcurementNoticeStatus(str, PyEnum):
@@ -104,7 +104,7 @@ def _string_enum(enum_cls: type[PyEnum], name: str, length: int = 30) -> Enum:
     )
 
 
-class ProcurementNotice(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ProcurementNotice(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """The current, deduplicated state of one public procurement notice."""
 
     __tablename__ = "procurement_notices"
@@ -139,7 +139,6 @@ class ProcurementNotice(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_documents.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -180,7 +179,19 @@ class ProcurementNotice(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_document = relationship("SourceDocument")
 
     __table_args__ = (
-        UniqueConstraint("source_name", "dedupe_key", name="uq_procurement_notices_source_key"),
+        UniqueConstraint("id", "workspace_id", name="uq_procurement_notices_id_workspace"),
+        UniqueConstraint(
+            "workspace_id",
+            "source_name",
+            "dedupe_key",
+            name="uq_procurement_notices_source_key",
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "workspace_id"],
+            ["source_documents.id", "source_documents.workspace_id"],
+            ondelete="SET NULL (source_document_id)",
+            name="fk_procurement_notices_document_workspace",
+        ),
         CheckConstraint("btrim(title) <> ''", name="ck_procurement_notices_title_not_blank"),
         CheckConstraint("btrim(source_name) <> ''", name="ck_procurement_notices_source_name_not_blank"),
         CheckConstraint("btrim(dedupe_key) <> ''", name="ck_procurement_notices_key_not_blank"),
@@ -198,10 +209,17 @@ class ProcurementNotice(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         Index("ix_procurement_notices_status_deadline", "notice_status", "submission_deadline"),
         Index("ix_procurement_notices_first_seen", "first_seen_at"),
+        Index(
+            "ix_procurement_notices_workspace_status_deadline",
+            "workspace_id",
+            "notice_status",
+            "submission_deadline",
+        ),
+        Index("ix_procurement_notices_workspace_first_seen", "workspace_id", "first_seen_at"),
     )
 
 
-class ProcurementNoticeVersion(UUIDPrimaryKeyMixin, Base):
+class ProcurementNoticeVersion(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """One stored observation of a notice from its source.
 
     ``snapshot`` holds the normalized field values for this observation.
@@ -213,19 +231,16 @@ class ProcurementNoticeVersion(UUIDPrimaryKeyMixin, Base):
 
     notice_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_notices.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     import_job_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_import_jobs.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_documents.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -245,28 +260,51 @@ class ProcurementNoticeVersion(UUIDPrimaryKeyMixin, Base):
     source_document = relationship("SourceDocument")
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_procurement_notice_versions_id_workspace"),
+        ForeignKeyConstraint(
+            ["notice_id", "workspace_id"],
+            ["procurement_notices.id", "procurement_notices.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_procurement_versions_notice_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["import_job_id", "workspace_id"],
+            ["procurement_import_jobs.id", "procurement_import_jobs.workspace_id"],
+            ondelete="SET NULL (import_job_id)",
+            name="fk_procurement_versions_job_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "workspace_id"],
+            ["source_documents.id", "source_documents.workspace_id"],
+            ondelete="SET NULL (source_document_id)",
+            name="fk_procurement_versions_document_workspace",
+        ),
         CheckConstraint(
             "source_url IS NULL OR source_url LIKE 'http://%' OR source_url LIKE 'https://%'",
             name="ck_procurement_notice_versions_url_scheme",
         ),
         Index("ix_procurement_versions_notice_created", "notice_id", "created_at"),
+        Index(
+            "ix_procurement_versions_workspace_notice_created",
+            "workspace_id",
+            "notice_id",
+            "created_at",
+        ),
     )
 
 
-class ProcurementNoticeEvent(UUIDPrimaryKeyMixin, Base):
+class ProcurementNoticeEvent(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """Append-only notice timeline entry."""
 
     __tablename__ = "procurement_notice_events"
 
     notice_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_notices.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     version_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_notice_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -286,12 +324,30 @@ class ProcurementNoticeEvent(UUIDPrimaryKeyMixin, Base):
     notice: Mapped[ProcurementNotice] = relationship(back_populates="events")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["notice_id", "workspace_id"],
+            ["procurement_notices.id", "procurement_notices.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_procurement_events_notice_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["version_id", "workspace_id"],
+            ["procurement_notice_versions.id", "procurement_notice_versions.workspace_id"],
+            ondelete="SET NULL (version_id)",
+            name="fk_procurement_events_version_workspace",
+        ),
         CheckConstraint("btrim(message) <> ''", name="ck_procurement_events_message_not_blank"),
         Index("ix_procurement_events_notice_created", "notice_id", "created_at"),
+        Index(
+            "ix_procurement_events_workspace_notice_created",
+            "workspace_id",
+            "notice_id",
+            "created_at",
+        ),
     )
 
 
-class ProcurementNoticeOrganization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ProcurementNoticeOrganization(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """A link between a notice and an existing Verityra organization.
 
     Linking never merges organizations and never changes an organization row.
@@ -303,13 +359,11 @@ class ProcurementNoticeOrganization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     notice_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_notices.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -334,7 +388,6 @@ class ProcurementNoticeOrganization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     source_record_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_records.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -350,7 +403,28 @@ class ProcurementNoticeOrganization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __table_args__ = (
         UniqueConstraint(
+            "id", "workspace_id", name="uq_procurement_notice_organizations_id_workspace"
+        ),
+        UniqueConstraint(
             "notice_id", "organization_id", "role", name="uq_procurement_links_notice_org_role"
+        ),
+        ForeignKeyConstraint(
+            ["notice_id", "workspace_id"],
+            ["procurement_notices.id", "procurement_notices.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_procurement_links_notice_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_procurement_links_organization_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_record_id", "workspace_id"],
+            ["source_records.id", "source_records.workspace_id"],
+            ondelete="SET NULL (source_record_id)",
+            name="fk_procurement_links_record_workspace",
         ),
         CheckConstraint(
             "match_score IS NULL OR (match_score >= 0 AND match_score <= 100)",
@@ -358,23 +432,28 @@ class ProcurementNoticeOrganization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint("btrim(recorded_name) <> ''", name="ck_procurement_links_name_not_blank"),
         Index("ix_procurement_links_org_status", "organization_id", "match_status"),
+        Index(
+            "ix_procurement_links_workspace_org_status",
+            "workspace_id",
+            "organization_id",
+            "match_status",
+        ),
+        Index("ix_procurement_links_workspace_notice", "workspace_id", "notice_id"),
     )
 
 
-class ProcurementNoticeMatchReview(UUIDPrimaryKeyMixin, Base):
+class ProcurementNoticeMatchReview(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """Append-only reviewer decision on a notice organization match."""
 
     __tablename__ = "procurement_notice_match_reviews"
 
     link_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_notice_organizations.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     reviewer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -390,15 +469,33 @@ class ProcurementNoticeMatchReview(UUIDPrimaryKeyMixin, Base):
     reviewer = relationship("User")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["link_id", "workspace_id"],
+            ["procurement_notice_organizations.id", "procurement_notice_organizations.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_procurement_reviews_link_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["reviewer_id"],
+            ["users.id"],
+            ondelete="RESTRICT",
+            name="procurement_notice_match_reviews_reviewer_id_fkey",
+        ),
         CheckConstraint(
             "review_notes IS NULL OR btrim(review_notes) <> ''",
             name="ck_procurement_match_reviews_notes_not_blank",
         ),
         Index("ix_procurement_match_reviews_link_created", "link_id", "created_at"),
+        Index(
+            "ix_procurement_match_reviews_workspace_link_created",
+            "workspace_id",
+            "link_id",
+            "created_at",
+        ),
     )
 
 
-class ProcurementImportJob(UUIDPrimaryKeyMixin, Base):
+class ProcurementImportJob(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """One manual import or CSV import run."""
 
     __tablename__ = "procurement_import_jobs"
@@ -422,7 +519,6 @@ class ProcurementImportJob(UUIDPrimaryKeyMixin, Base):
     file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -446,19 +542,31 @@ class ProcurementImportJob(UUIDPrimaryKeyMixin, Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_procurement_import_jobs_id_workspace"),
+        ForeignKeyConstraint(
+            ["created_by_id"],
+            ["users.id"],
+            ondelete="SET NULL",
+            name="procurement_import_jobs_created_by_id_fkey",
+        ),
         CheckConstraint("btrim(source_name) <> ''", name="ck_procurement_imports_source_not_blank"),
         Index("ix_procurement_imports_status_created", "status", "created_at"),
+        Index(
+            "ix_procurement_imports_workspace_status_created",
+            "workspace_id",
+            "status",
+            "created_at",
+        ),
     )
 
 
-class ProcurementImportError(UUIDPrimaryKeyMixin, Base):
+class ProcurementImportError(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """A row-level import error or validation warning."""
 
     __tablename__ = "procurement_import_errors"
 
     job_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_import_jobs.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -476,6 +584,18 @@ class ProcurementImportError(UUIDPrimaryKeyMixin, Base):
     job: Mapped[ProcurementImportJob] = relationship(back_populates="errors")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["job_id", "workspace_id"],
+            ["procurement_import_jobs.id", "procurement_import_jobs.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_procurement_import_errors_job_workspace",
+        ),
         CheckConstraint("btrim(message) <> ''", name="ck_procurement_import_errors_message_not_blank"),
         Index("ix_procurement_import_errors_job_row", "job_id", "row_number"),
+        Index(
+            "ix_procurement_import_errors_workspace_job_row",
+            "workspace_id",
+            "job_id",
+            "row_number",
+        ),
     )

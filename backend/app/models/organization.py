@@ -5,10 +5,21 @@ from __future__ import annotations
 import uuid
 from enum import Enum as PyEnum
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, String, Text, UniqueConstraint, Uuid, text
+from sqlalchemy import (
+    CheckConstraint,
+    Enum,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, WorkspaceOwnedMixin
 
 
 class OrganizationStatus(str, PyEnum):
@@ -37,14 +48,13 @@ def _string_enum(enum_cls: type[PyEnum], name: str) -> Enum:
     )
 
 
-class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class Organization(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     __tablename__ = "organizations"
 
     canonical_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     registration_identifier: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
-        unique=True,
     )
     identifier_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     country: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
@@ -71,6 +81,12 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_organizations_id_workspace"),
+        UniqueConstraint(
+            "workspace_id",
+            "registration_identifier",
+            name="uq_organizations_workspace_identifier",
+        ),
         CheckConstraint("btrim(canonical_name) <> ''", name="ck_organizations_name_not_blank"),
         CheckConstraint("btrim(country) <> ''", name="ck_organizations_country_not_blank"),
         CheckConstraint(
@@ -81,15 +97,18 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "website IS NULL OR website LIKE 'http://%' OR website LIKE 'https://%'",
             name="ck_organizations_website_scheme",
         ),
+        Index("ix_organizations_workspace_name", "workspace_id", "canonical_name"),
+        Index("ix_organizations_workspace_country", "workspace_id", "country"),
+        Index("ix_organizations_workspace_sector", "workspace_id", "sector"),
+        Index("ix_organizations_workspace_status", "workspace_id", "status"),
     )
 
 
-class OrganizationAlias(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class OrganizationAlias(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     __tablename__ = "organization_aliases"
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -102,7 +121,6 @@ class OrganizationAlias(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_documents.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -111,6 +129,19 @@ class OrganizationAlias(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_document: Mapped["SourceDocument | None"] = relationship()
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_organization_aliases_organization_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "workspace_id"],
+            ["source_documents.id", "source_documents.workspace_id"],
+            ondelete="SET NULL (source_document_id)",
+            name="fk_organization_aliases_document_workspace",
+        ),
         UniqueConstraint("organization_id", "alias", name="uq_organization_aliases_org_alias"),
         CheckConstraint("btrim(alias) <> ''", name="ck_organization_aliases_alias_not_blank"),
+        Index("ix_organization_aliases_workspace_org", "workspace_id", "organization_id"),
     )

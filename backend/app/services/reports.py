@@ -41,7 +41,7 @@ from app.services.reviewers import resolve_reviewer
 LIMITATIONS = [
     "Live external source monitoring is not implemented. Evidence is limited to stored records and imported files.",
     "Source verification status is not tracked. An excerpt is a stored source record, not an independently verified fact.",
-    "Authentication is implemented and review attribution uses the authenticated user. Workspace isolation and role-based authorization are pending M7.2.",
+    "Workspace isolation and role-based authorization are enforced. Every read and write is limited to the acting workspace and role.",
     "A system-generated comparison is not a finding of misconduct.",
     "Missing source URLs, dates and excerpts are shown as unavailable and are never invented.",
 ]
@@ -96,7 +96,12 @@ def _item_read(item: ResearchReportItem) -> ReportItemRead:
     )
 
 
-def _build_item(db: Session, payload: ReportItemCreate, position: int) -> ResearchReportItem:
+def _build_item(
+    db: Session,
+    workspace_id: uuid.UUID,
+    payload: ReportItemCreate,
+    position: int,
+) -> ResearchReportItem:
     if payload.item_type == ReportItemType.ORGANIZATION:
         try:
             organization_id = uuid.UUID(payload.item_ref)
@@ -105,13 +110,19 @@ def _build_item(db: Session, payload: ReportItemCreate, position: int) -> Resear
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Organization report items need a UUID reference.",
             ) from None
-        organization = db.get(Organization, organization_id)
+        organization = db.scalar(
+            select(Organization).where(
+                Organization.id == organization_id,
+                Organization.workspace_id == workspace_id,
+            )
+        )
         if organization is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Organization not found",
             )
         return ResearchReportItem(
+            workspace_id=workspace_id,
             item_type=payload.item_type,
             item_ref=str(organization.id),
             item_id=organization.id,
@@ -139,13 +150,19 @@ def _build_item(db: Session, payload: ReportItemCreate, position: int) -> Resear
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Procurement notice report items need a UUID reference.",
             ) from None
-        notice = db.get(ProcurementNotice, notice_id)
+        notice = db.scalar(
+            select(ProcurementNotice).where(
+                ProcurementNotice.id == notice_id,
+                ProcurementNotice.workspace_id == workspace_id,
+            )
+        )
         if notice is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Procurement notice not found",
             )
         return ResearchReportItem(
+            workspace_id=workspace_id,
             item_type=payload.item_type,
             item_ref=str(notice.id),
             item_id=notice.id,
@@ -168,8 +185,9 @@ def _build_item(db: Session, payload: ReportItemCreate, position: int) -> Resear
         )
 
     if payload.item_type == ReportItemType.EVIDENCE:
-        evidence = get_evidence(db, payload.item_ref)
+        evidence = get_evidence(db, workspace_id, payload.item_ref)
         return ResearchReportItem(
+            workspace_id=workspace_id,
             item_type=payload.item_type,
             item_ref=payload.item_ref,
             item_id=None,
@@ -209,11 +227,15 @@ def _build_item(db: Session, payload: ReportItemCreate, position: int) -> Resear
                 joinedload(DiscrepancyRecord.notice),
                 selectinload(DiscrepancyRecord.evidence).joinedload(DiscrepancyEvidence.source_record),
             )
-            .where(DiscrepancyRecord.id == discrepancy_id)
+            .where(
+                DiscrepancyRecord.id == discrepancy_id,
+                DiscrepancyRecord.workspace_id == workspace_id,
+            )
         ).unique().first()
         if record is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discrepancy not found")
         return ResearchReportItem(
+            workspace_id=workspace_id,
             item_type=payload.item_type,
             item_ref=str(record.id),
             item_id=record.id,
@@ -250,7 +272,12 @@ def _build_item(db: Session, payload: ReportItemCreate, position: int) -> Resear
     )
 
 
-def _replace_items(db: Session, report: ResearchReport, items: list[ReportItemCreate]) -> None:
+def _replace_items(
+    db: Session,
+    workspace_id: uuid.UUID,
+    report: ResearchReport,
+    items: list[ReportItemCreate],
+) -> None:
     seen: set[tuple[str, str]] = set()
     built: list[ResearchReportItem] = []
     for position, payload in enumerate(items):
@@ -261,7 +288,7 @@ def _replace_items(db: Session, report: ResearchReport, items: list[ReportItemCr
                 detail="The same item is selected more than once.",
             )
         seen.add(key)
-        built.append(_build_item(db, payload, position))
+        built.append(_build_item(db, workspace_id, payload, position))
     # Delete the old items and flush before inserting replacements so the
     # (report_id, item_type, item_ref) unique constraint is not hit when an
     # existing item is kept or reordered.
@@ -465,31 +492,39 @@ def _loaded_query():
     )
 
 
-def get_report_or_404(db: Session, report_id: uuid.UUID) -> ResearchReport:
-    report = db.scalars(_loaded_query().where(ResearchReport.id == report_id)).unique().first()
+def get_report_or_404(
+    db: Session, workspace_id: uuid.UUID, report_id: uuid.UUID
+) -> ResearchReport:
+    report = db.scalars(
+        _loaded_query().where(
+            ResearchReport.id == report_id,
+            ResearchReport.workspace_id == workspace_id,
+        )
+    ).unique().first()
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
     return report
 
 
-def create_report(db: Session, payload: ReportCreate, *, actor: User | None = None) -> ReportDetail:
+def create_report(
+    db: Session,
+    workspace_id: uuid.UUID,
+    payload: ReportCreate,
+    *,
+    actor: User,
+) -> ReportDetail:
     report = ResearchReport(
+        workspace_id=workspace_id,
         title=payload.title,
         description=payload.description,
         analyst_observations=payload.analyst_observations,
         findings=payload.findings,
         status=payload.status,
     )
-    try:
-        reviewer = resolve_reviewer(db, None, actor=actor)
-        report.created_by_id = reviewer.id
-    except HTTPException:
-        report.created_by_id = None
+    reviewer = resolve_reviewer(db, None, actor=actor)
+    report.created_by_id = reviewer.id
 
-    try:
-        _replace_items(db, report, payload.items)
-    except HTTPException:
-        raise
+    _replace_items(db, workspace_id, report, payload.items)
     db.add(report)
     try:
         db.flush()
@@ -500,7 +535,8 @@ def create_report(db: Session, payload: ReportCreate, *, actor: User | None = No
             entity_id=report.id,
             summary=f"Research report created: {report.title}",
             details={"report_id": str(report.id), "item_count": len(report.items)},
-            actor_user_id=report.created_by_id,
+            workspace_id=workspace_id,
+            actor_user_id=actor.id,
         )
         db.commit()
     except IntegrityError:
@@ -511,18 +547,19 @@ def create_report(db: Session, payload: ReportCreate, *, actor: User | None = No
         ) from None
 
     db.expire_all()
-    return _report_detail(db, get_report_or_404(db, report.id))
+    return _report_detail(db, get_report_or_404(db, workspace_id, report.id))
 
 
 def list_reports(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     q: str | None = None,
     status_filter: ReportStatus | None = None,
 ) -> ReportListResponse:
-    conditions = []
+    conditions = [ResearchReport.workspace_id == workspace_id]
     if status_filter is not None:
         conditions.append(ResearchReport.status == status_filter)
     if q and q.strip():
@@ -561,15 +598,25 @@ def list_reports(
     return ReportListResponse(items=items, **_page_meta(total, page, page_size))
 
 
-def get_report(db: Session, report_id: uuid.UUID) -> ReportDetail:
-    return _report_detail(db, get_report_or_404(db, report_id))
+def get_report(db: Session, workspace_id: uuid.UUID, report_id: uuid.UUID) -> ReportDetail:
+    return _report_detail(db, get_report_or_404(db, workspace_id, report_id))
 
 
-def update_report(db: Session, report_id: uuid.UUID, payload: ReportUpdate) -> ReportDetail:
+def update_report(
+    db: Session,
+    workspace_id: uuid.UUID,
+    report_id: uuid.UUID,
+    payload: ReportUpdate,
+    *,
+    actor: User,
+) -> ReportDetail:
     report = db.scalars(
         select(ResearchReport)
         .options(selectinload(ResearchReport.items))
-        .where(ResearchReport.id == report_id)
+        .where(
+            ResearchReport.id == report_id,
+            ResearchReport.workspace_id == workspace_id,
+        )
         .with_for_update()
     ).first()
     if report is None:
@@ -587,7 +634,7 @@ def update_report(db: Session, report_id: uuid.UUID, payload: ReportUpdate) -> R
     if "status" in fields_set and payload.status is not None:
         report.status = payload.status
     if "items" in fields_set and payload.items is not None:
-        _replace_items(db, report, payload.items)
+        _replace_items(db, workspace_id, report, payload.items)
 
     try:
         record_audit(
@@ -601,7 +648,8 @@ def update_report(db: Session, report_id: uuid.UUID, payload: ReportUpdate) -> R
                 "changed_fields": sorted(fields_set),
                 "item_count": len(report.items),
             },
-            actor_user_id=report.created_by_id,
+            workspace_id=workspace_id,
+            actor_user_id=actor.id,
         )
         db.commit()
     except IntegrityError:
@@ -612,7 +660,7 @@ def update_report(db: Session, report_id: uuid.UUID, payload: ReportUpdate) -> R
         ) from None
 
     db.expire_all()
-    return _report_detail(db, get_report_or_404(db, report_id))
+    return _report_detail(db, get_report_or_404(db, workspace_id, report_id))
 
 
 def _html_escape(value: object) -> str:
@@ -684,8 +732,10 @@ def _render_item_html(item: dict) -> str:
     return "".join(parts)
 
 
-def export_report(db: Session, report_id: uuid.UUID) -> ReportExportResponse:
-    detail = get_report(db, report_id)
+def export_report(
+    db: Session, workspace_id: uuid.UUID, report_id: uuid.UUID, *, actor: User
+) -> ReportExportResponse:
+    detail = get_report(db, workspace_id, report_id)
     body: list[str] = []
     body.append(f"<h1>{_html_escape(detail.title)}</h1>")
     body.append(
@@ -750,7 +800,8 @@ def export_report(db: Session, report_id: uuid.UUID) -> ReportExportResponse:
         entity_id=detail.id,
         summary=f"Research report exported: {detail.title}",
         details={"report_id": str(detail.id), "format": "html"},
-        actor_user_id=detail.created_by_id,
+        workspace_id=workspace_id,
+        actor_user_id=actor.id,
     )
     db.commit()
     return ReportExportResponse(

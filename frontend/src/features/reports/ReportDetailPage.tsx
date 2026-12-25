@@ -6,12 +6,14 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { ErrorState, Skeleton } from '../../components/ui/States';
+import { useWorkspace } from '../../app/workspace';
 import { useApiQuery } from '../organizations/hooks';
 import { fieldClasses, labelClasses } from '../organizations/labels';
 import { exportReport, getReport, updateReport } from './api';
 import type { ReportDetail, ReportStatus } from './types';
 
 export function ReportDetailPage() {
+  const { canWriteData } = useWorkspace();
   const { reportId } = useParams();
   const id = reportId ?? '';
   const query = useApiQuery<ReportDetail>((signal) => getReport(id, signal), [id]);
@@ -146,10 +148,12 @@ export function ReportDetailPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 self-start">
-          <Button variant="secondary" size="sm" onClick={() => (editing ? setEditing(false) : startEditing())}>
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-            {editing ? 'Close editor' : 'Edit details'}
-          </Button>
+          {canWriteData ? (
+            <Button variant="secondary" size="sm" onClick={() => (editing ? setEditing(false) : startEditing())}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              {editing ? 'Close editor' : 'Edit details'}
+            </Button>
+          ) : null}
           <Button variant="secondary" size="sm" onClick={handleExport} disabled={exporting}>
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             {exporting ? 'Exporting…' : 'Export HTML'}
@@ -168,7 +172,7 @@ export function ReportDetailPage() {
         </div>
       ) : null}
 
-      {editing ? (
+      {editing && canWriteData ? (
         <Card className="mt-4">
           <CardHeader
             title="Edit report details"
@@ -350,6 +354,7 @@ export function ReportDetailPage() {
                 <select
                   value={currentStatus}
                   onChange={(event) => setStatus(event.target.value as ReportStatus)}
+                  disabled={!canWriteData}
                   className={fieldClasses}
                 >
                   <option value="draft">Draft</option>
@@ -357,9 +362,13 @@ export function ReportDetailPage() {
                   <option value="final">Final</option>
                 </select>
               </label>
-              <Button size="sm" onClick={handleStatusSave} disabled={saving || currentStatus === report.status}>
-                {saving ? 'Saving…' : 'Save status'}
-              </Button>
+              {canWriteData ? (
+                <Button size="sm" onClick={handleStatusSave} disabled={saving || currentStatus === report.status}>
+                  {saving ? 'Saving…' : 'Save status'}
+                </Button>
+              ) : (
+                <p className="text-[11.5px] leading-5 text-muted">Report edits require the Admin or Analyst role.</p>
+              )}
             </CardContent>
           </Card>
 

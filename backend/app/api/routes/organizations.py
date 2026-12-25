@@ -8,10 +8,11 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params, require_workspace_roles
 from app.core.database import get_db
 from app.models.evidence import SourceType
 from app.models.organization import OrganizationStatus
+from app.models.user import User, WorkspaceRole
 from app.schemas.evidence import SourceRecordListResponse
 from app.schemas.organization import (
     OrganizationAliasListResponse,
@@ -26,7 +27,9 @@ from app.services import organizations as service
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
 DbSession = Annotated[Session, Depends(get_db)]
+CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
+WriteAccess = [Depends(require_workspace_roles(WorkspaceRole.ADMIN, WorkspaceRole.ANALYST))]
 
 
 @router.post(
@@ -35,9 +38,15 @@ PaginationDep = Annotated[Pagination, Depends(pagination_params)]
     status_code=status.HTTP_201_CREATED,
     summary="Create an organization",
     responses={409: {"description": "Registration identifier already exists"}},
+    dependencies=WriteAccess,
 )
-def create_organization(payload: OrganizationCreate, db: DbSession) -> OrganizationRead:
-    return service.create_organization(db, payload)
+def create_organization(
+    workspace_id: uuid.UUID,
+    payload: OrganizationCreate,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> OrganizationRead:
+    return service.create_organization(db, workspace_id, payload, actor=current_user)
 
 
 @router.get(
@@ -46,6 +55,7 @@ def create_organization(payload: OrganizationCreate, db: DbSession) -> Organizat
     summary="List organizations",
 )
 def list_organizations(
+    workspace_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
     country: Annotated[str | None, Query(max_length=100, description="Exact country name, case-insensitive.")] = None,
@@ -56,6 +66,7 @@ def list_organizations(
 ) -> OrganizationListResponse:
     return service.list_organizations(
         db,
+        workspace_id=workspace_id,
         page=pagination.page,
         page_size=pagination.page_size,
         country=country,
@@ -76,6 +87,7 @@ def list_organizations(
     ),
 )
 def search_organizations(
+    workspace_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
     q: Annotated[str, Query(min_length=1, max_length=200, description="Search text.")],
@@ -90,6 +102,7 @@ def search_organizations(
         )
     return service.search_organizations(
         db,
+        workspace_id=workspace_id,
         q=q,
         page=pagination.page,
         page_size=pagination.page_size,
@@ -105,8 +118,10 @@ def search_organizations(
     summary="Retrieve one organization",
     responses={404: {"description": "Organization not found"}},
 )
-def get_organization(organization_id: uuid.UUID, db: DbSession) -> OrganizationRead:
-    return service.get_organization_detail(db, organization_id)
+def get_organization(
+    workspace_id: uuid.UUID, organization_id: uuid.UUID, db: DbSession
+) -> OrganizationRead:
+    return service.get_organization_detail(db, workspace_id, organization_id)
 
 
 @router.patch(
@@ -117,13 +132,18 @@ def get_organization(organization_id: uuid.UUID, db: DbSession) -> OrganizationR
         404: {"description": "Organization not found"},
         409: {"description": "Registration identifier already exists"},
     },
+    dependencies=WriteAccess,
 )
 def update_organization(
+    workspace_id: uuid.UUID,
     organization_id: uuid.UUID,
     payload: OrganizationUpdate,
     db: DbSession,
+    current_user: CurrentUser,
 ) -> OrganizationRead:
-    return service.update_organization(db, organization_id, payload)
+    return service.update_organization(
+        db, workspace_id, organization_id, payload, actor=current_user
+    )
 
 
 @router.get(
@@ -132,8 +152,10 @@ def update_organization(
     summary="List organization aliases",
     responses={404: {"description": "Organization not found"}},
 )
-def list_organization_aliases(organization_id: uuid.UUID, db: DbSession) -> OrganizationAliasListResponse:
-    return service.list_aliases(db, organization_id)
+def list_organization_aliases(
+    workspace_id: uuid.UUID, organization_id: uuid.UUID, db: DbSession
+) -> OrganizationAliasListResponse:
+    return service.list_aliases(db, workspace_id, organization_id)
 
 
 @router.get(
@@ -143,6 +165,7 @@ def list_organization_aliases(organization_id: uuid.UUID, db: DbSession) -> Orga
     responses={404: {"description": "Organization not found"}},
 )
 def list_organization_source_records(
+    workspace_id: uuid.UUID,
     organization_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
@@ -150,9 +173,9 @@ def list_organization_source_records(
 ) -> SourceRecordListResponse:
     return service.list_source_records(
         db,
+        workspace_id,
         organization_id,
         page=pagination.page,
         page_size=pagination.page_size,
         source_type=source_type,
     )
-

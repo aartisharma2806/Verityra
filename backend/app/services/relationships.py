@@ -95,7 +95,10 @@ def _org_ref(organization: Organization) -> RelationshipOrganizationRef:
 def _evidence_count_expression():
     return (
         select(func.count(RelationshipEvidence.id))
-        .where(RelationshipEvidence.relationship_id == Relationship.id)
+        .where(
+            RelationshipEvidence.relationship_id == Relationship.id,
+            RelationshipEvidence.workspace_id == Relationship.workspace_id,
+        )
         .correlate(Relationship)
         .scalar_subquery()
     )
@@ -103,10 +106,11 @@ def _evidence_count_expression():
 
 def _filter_conditions(
     *,
+    workspace_id: uuid.UUID,
     status_filter: RelationshipStatus | None = None,
     relationship_type: RelationshipType | None = None,
 ) -> list:
-    conditions = []
+    conditions = [Relationship.workspace_id == workspace_id]
     if status_filter is not None:
         conditions.append(Relationship.status == status_filter)
     if relationship_type is not None:
@@ -183,9 +187,16 @@ def _loaded_relationship_query():
     )
 
 
-def get_relationship_or_404(db: Session, relationship_id: uuid.UUID) -> Relationship:
+def get_relationship_or_404(
+    db: Session, workspace_id: uuid.UUID, relationship_id: uuid.UUID
+) -> Relationship:
     relationship = (
-        db.scalars(_loaded_relationship_query().where(Relationship.id == relationship_id))
+        db.scalars(
+            _loaded_relationship_query().where(
+                Relationship.id == relationship_id,
+                Relationship.workspace_id == workspace_id,
+            )
+        )
         .unique()
         .first()
     )
@@ -211,11 +222,16 @@ def _relationship_detail(relationship: Relationship) -> RelationshipDetail:
     )
 
 
-def _load_source_record(db: Session, source_record_id: uuid.UUID) -> SourceRecord:
+def _load_source_record(
+    db: Session, workspace_id: uuid.UUID, source_record_id: uuid.UUID
+) -> SourceRecord:
     record = db.scalars(
         select(SourceRecord)
         .options(joinedload(SourceRecord.source_document))
-        .where(SourceRecord.id == source_record_id)
+        .where(
+            SourceRecord.id == source_record_id,
+            SourceRecord.workspace_id == workspace_id,
+        )
     ).first()
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source record not found")
@@ -224,10 +240,11 @@ def _load_source_record(db: Session, source_record_id: uuid.UUID) -> SourceRecor
 
 def _build_evidence(
     db: Session,
+    workspace_id: uuid.UUID,
     relationship: Relationship,
     payload: RelationshipEvidenceCreate,
 ) -> RelationshipEvidence:
-    record = _load_source_record(db, payload.source_record_id)
+    record = _load_source_record(db, workspace_id, payload.source_record_id)
     if record.organization_id not in (
         relationship.source_organization_id,
         relationship.target_organization_id,
@@ -255,6 +272,7 @@ def _build_evidence(
         )
 
     return RelationshipEvidence(
+        workspace_id=workspace_id,
         source_record_id=record.id,
         source_document_id=record.source_document_id,
         evidence_excerpt=excerpt.strip(),
@@ -266,8 +284,15 @@ def _build_evidence(
     )
 
 
-def _get_organization_or_404(db: Session, organization_id: uuid.UUID, label: str) -> Organization:
-    organization = db.get(Organization, organization_id)
+def _get_organization_or_404(
+    db: Session, workspace_id: uuid.UUID, organization_id: uuid.UUID, label: str
+) -> Organization:
+    organization = db.scalar(
+        select(Organization).where(
+            Organization.id == organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    )
     if organization is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -276,10 +301,12 @@ def _get_organization_or_404(db: Session, organization_id: uuid.UUID, label: str
     return organization
 
 
-def create_relationship(db: Session, payload: RelationshipCreate) -> RelationshipDetail:
+def create_relationship(
+    db: Session, workspace_id: uuid.UUID, payload: RelationshipCreate, *, actor: User
+) -> RelationshipDetail:
     """Create a proposed relationship with at least one evidence row in one transaction."""
-    source = _get_organization_or_404(db, payload.source_organization_id, "Source")
-    target = _get_organization_or_404(db, payload.target_organization_id, "Target")
+    source = _get_organization_or_404(db, workspace_id, payload.source_organization_id, "Source")
+    target = _get_organization_or_404(db, workspace_id, payload.target_organization_id, "Target")
     if source.id == target.id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -298,6 +325,7 @@ def create_relationship(db: Session, payload: RelationshipCreate) -> Relationshi
     duplicate = db.scalar(
         select(Relationship.id)
         .where(
+            Relationship.workspace_id == workspace_id,
             Relationship.source_organization_id == source.id,
             Relationship.target_organization_id == target.id,
             Relationship.relationship_type == payload.relationship_type,
@@ -311,6 +339,7 @@ def create_relationship(db: Session, payload: RelationshipCreate) -> Relationshi
         )
 
     relationship = Relationship(
+        workspace_id=workspace_id,
         source_organization_id=source.id,
         target_organization_id=target.id,
         relationship_type=payload.relationship_type,
@@ -318,7 +347,7 @@ def create_relationship(db: Session, payload: RelationshipCreate) -> Relationshi
         status=RelationshipStatus.PROPOSED,
     )
     for item in payload.evidence:
-        relationship.evidence.append(_build_evidence(db, relationship, item))
+        relationship.evidence.append(_build_evidence(db, workspace_id, relationship, item))
 
     db.add(relationship)
     try:
@@ -341,6 +370,8 @@ def create_relationship(db: Session, payload: RelationshipCreate) -> Relationshi
                 "evidence_count": len(payload.evidence),
                 "evidence_source_record_ids": [str(item.source_record_id) for item in payload.evidence],
             },
+            workspace_id=workspace_id,
+            actor_user_id=actor.id,
         )
         db.commit()
     except IntegrityError:
@@ -351,12 +382,13 @@ def create_relationship(db: Session, payload: RelationshipCreate) -> Relationshi
         ) from None
 
     db.expire_all()
-    return _relationship_detail(get_relationship_or_404(db, relationship.id))
+    return _relationship_detail(get_relationship_or_404(db, workspace_id, relationship.id))
 
 
 def list_relationships(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     status_filter: RelationshipStatus | None = None,
@@ -365,6 +397,7 @@ def list_relationships(
     order: Literal["asc", "desc"] = "desc",
 ) -> RelationshipListResponse:
     conditions = _filter_conditions(
+        workspace_id=workspace_id,
         status_filter=status_filter,
         relationship_type=relationship_type,
     )
@@ -402,6 +435,7 @@ def list_relationships(
 
 def get_organization_relationships(
     db: Session,
+    workspace_id: uuid.UUID,
     organization_id: uuid.UUID,
     *,
     page: int,
@@ -410,10 +444,16 @@ def get_organization_relationships(
     relationship_type: RelationshipType | None = None,
     order: Literal["asc", "desc"] = "desc",
 ) -> RelationshipListResponse:
-    if db.get(Organization, organization_id) is None:
+    if db.scalar(
+        select(Organization.id).where(
+            Organization.id == organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    ) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
     return list_relationships(
         db,
+        workspace_id=workspace_id,
         page=page,
         page_size=page_size,
         status_filter=status_filter,
@@ -423,17 +463,27 @@ def get_organization_relationships(
     )
 
 
-def get_relationship_detail(db: Session, relationship_id: uuid.UUID) -> RelationshipDetail:
-    return _relationship_detail(get_relationship_or_404(db, relationship_id))
+def get_relationship_detail(
+    db: Session, workspace_id: uuid.UUID, relationship_id: uuid.UUID
+) -> RelationshipDetail:
+    return _relationship_detail(get_relationship_or_404(db, workspace_id, relationship_id))
 
 
 def add_relationship_evidence(
     db: Session,
+    workspace_id: uuid.UUID,
     relationship_id: uuid.UUID,
     payload: RelationshipEvidenceCreate,
+    *,
+    actor: User,
 ) -> RelationshipDetail:
     relationship = db.scalars(
-        select(Relationship).where(Relationship.id == relationship_id).with_for_update()
+        select(Relationship)
+        .where(
+            Relationship.id == relationship_id,
+            Relationship.workspace_id == workspace_id,
+        )
+        .with_for_update()
     ).first()
     if relationship is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relationship not found")
@@ -446,6 +496,7 @@ def add_relationship_evidence(
     duplicate = db.scalar(
         select(RelationshipEvidence.id)
         .where(
+            RelationshipEvidence.workspace_id == workspace_id,
             RelationshipEvidence.relationship_id == relationship_id,
             RelationshipEvidence.source_record_id == payload.source_record_id,
         )
@@ -457,7 +508,7 @@ def add_relationship_evidence(
             detail="This source record is already attached as evidence.",
         )
 
-    evidence = _build_evidence(db, relationship, payload)
+    evidence = _build_evidence(db, workspace_id, relationship, payload)
     evidence.relationship_id = relationship.id
     db.add(evidence)
     try:
@@ -478,6 +529,8 @@ def add_relationship_evidence(
                 "claim_supported": evidence.claim_supported,
                 "has_source_url": evidence.source_url is not None,
             },
+            workspace_id=workspace_id,
+            actor_user_id=actor.id,
         )
         db.commit()
     except IntegrityError:
@@ -488,19 +541,27 @@ def add_relationship_evidence(
         ) from None
 
     db.expire_all()
-    return get_relationship_detail(db, relationship_id)
+    return get_relationship_detail(db, workspace_id, relationship_id)
 
 
 def list_relationship_reviews(
-    db: Session, relationship_id: uuid.UUID
+    db: Session, workspace_id: uuid.UUID, relationship_id: uuid.UUID
 ) -> RelationshipReviewListResponse:
-    if db.get(Relationship, relationship_id) is None:
+    if db.scalar(
+        select(Relationship.id).where(
+            Relationship.id == relationship_id,
+            Relationship.workspace_id == workspace_id,
+        )
+    ) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relationship not found")
     reviews = (
         db.scalars(
             select(RelationshipReview)
             .options(joinedload(RelationshipReview.reviewer))
-            .where(RelationshipReview.relationship_id == relationship_id)
+            .where(
+                RelationshipReview.relationship_id == relationship_id,
+                RelationshipReview.workspace_id == workspace_id,
+            )
             .order_by(RelationshipReview.created_at.desc(), RelationshipReview.id.desc())
         )
         .unique()
@@ -514,16 +575,22 @@ def list_relationship_reviews(
 
 def decide_relationship(
     db: Session,
+    workspace_id: uuid.UUID,
     relationship_id: uuid.UUID,
     decision: RelationshipReviewDecision,
     *,
     review_notes: str | None = None,
     reviewer_id: uuid.UUID | None = None,
-    actor: User | None = None,
+    actor: User,
 ) -> RelationshipDetail:
     """Record a review action in one transaction. Final decisions cannot change."""
     relationship = db.scalars(
-        select(Relationship).where(Relationship.id == relationship_id).with_for_update()
+        select(Relationship)
+        .where(
+            Relationship.id == relationship_id,
+            Relationship.workspace_id == workspace_id,
+        )
+        .with_for_update()
     ).first()
     if relationship is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relationship not found")
@@ -540,7 +607,10 @@ def decide_relationship(
         db.scalar(
             select(func.count())
             .select_from(RelationshipEvidence)
-            .where(RelationshipEvidence.relationship_id == relationship.id)
+            .where(
+                RelationshipEvidence.relationship_id == relationship.id,
+                RelationshipEvidence.workspace_id == workspace_id,
+            )
         )
         or 0
     )
@@ -552,10 +622,21 @@ def decide_relationship(
 
     reviewer = resolve_reviewer(db, reviewer_id, actor=actor)
     new_status = DECISION_TO_STATUS[decision]
-    source = db.get(Organization, relationship.source_organization_id)
-    target = db.get(Organization, relationship.target_organization_id)
+    source = db.scalar(
+        select(Organization).where(
+            Organization.id == relationship.source_organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    )
+    target = db.scalar(
+        select(Organization).where(
+            Organization.id == relationship.target_organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    )
 
     review = RelationshipReview(
+        workspace_id=workspace_id,
         relationship_id=relationship.id,
         reviewer_id=reviewer.id,
         decision=decision,
@@ -591,6 +672,7 @@ def decide_relationship(
             "review_notes": review_notes,
             "evidence_count": evidence_count,
         },
+        workspace_id=workspace_id,
         actor_user_id=reviewer.id,
     )
 
@@ -604,15 +686,24 @@ def decide_relationship(
         ) from None
 
     db.expire_all()
-    return get_relationship_detail(db, relationship_id)
+    return get_relationship_detail(db, workspace_id, relationship_id)
 
 
-def get_stats(db: Session) -> RelationshipStats:
+def get_stats(db: Session, workspace_id: uuid.UUID) -> RelationshipStats:
     rows = db.execute(
-        select(Relationship.status, func.count()).group_by(Relationship.status)
+        select(Relationship.status, func.count())
+        .where(Relationship.workspace_id == workspace_id)
+        .group_by(Relationship.status)
     ).all()
     counts = {relationship_status: count for relationship_status, count in rows}
-    evidence_total = db.scalar(select(func.count()).select_from(RelationshipEvidence)) or 0
+    evidence_total = (
+        db.scalar(
+            select(func.count())
+            .select_from(RelationshipEvidence)
+            .where(RelationshipEvidence.workspace_id == workspace_id)
+        )
+        or 0
+    )
     return RelationshipStats(
         total=sum(counts.values()),
         proposed=counts.get(RelationshipStatus.PROPOSED, 0),
@@ -625,6 +716,7 @@ def get_stats(db: Session) -> RelationshipStats:
 def get_graph(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     organization_id: uuid.UUID | None = None,
     depth: int | None = None,
     status_filter: RelationshipStatus | None = None,
@@ -643,12 +735,18 @@ def get_graph(
     resolved_depth = default_depth if depth is None else max(1, min(int(depth), max_depth))
 
     conditions = _filter_conditions(
+        workspace_id=workspace_id,
         status_filter=status_filter,
         relationship_type=relationship_type,
     )
 
     if organization_id is not None:
-        focus = db.get(Organization, organization_id)
+        focus = db.scalar(
+            select(Organization).where(
+                Organization.id == organization_id,
+                Organization.workspace_id == workspace_id,
+            )
+        )
         if focus is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
 
@@ -662,6 +760,7 @@ def get_graph(
                 break
             layer = db.scalars(
                 select(Relationship).where(
+                    Relationship.workspace_id == workspace_id,
                     or_(
                         Relationship.source_organization_id.in_(frontier),
                         Relationship.target_organization_id.in_(frontier),
@@ -693,7 +792,10 @@ def get_graph(
         organizations = list(
             db.scalars(
                 select(Organization)
-                .where(Organization.id.in_(node_ids))
+                .where(
+                    Organization.id.in_(node_ids),
+                    Organization.workspace_id == workspace_id,
+                )
                 .order_by(func.lower(Organization.canonical_name).asc(), Organization.id.asc())
             ).all()
         )
@@ -705,7 +807,10 @@ def get_graph(
             relationship_id: int(count)
             for relationship_id, count in db.execute(
                 select(RelationshipEvidence.relationship_id, func.count())
-                .where(RelationshipEvidence.relationship_id.in_(edge_ids))
+                .where(
+                    RelationshipEvidence.relationship_id.in_(edge_ids),
+                    RelationshipEvidence.workspace_id == workspace_id,
+                )
                 .group_by(RelationshipEvidence.relationship_id)
             ).all()
         }

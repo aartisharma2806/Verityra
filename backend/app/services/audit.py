@@ -1,23 +1,17 @@
-"""Audit log writes."""
+"""Audit log writes.
+
+Every audit row must carry a trusted workspace context. The acting user is
+always passed by the caller; the API passes the authenticated user and never a
+client-supplied ID.
+"""
 
 from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.audit import AuditLog
-from app.models.user import Workspace
-
-
-def default_workspace_id(db: Session) -> uuid.UUID | None:
-    """Return the first workspace so early audit rows have a workspace context.
-
-    Authentication is not implemented yet. When sessions arrive, the acting
-    workspace (and actor) will be passed in instead of this fallback.
-    """
-    return db.scalar(select(Workspace.id).order_by(Workspace.created_at.asc(), Workspace.id.asc()).limit(1))
 
 
 def record_audit(
@@ -27,12 +21,12 @@ def record_audit(
     entity_type: str,
     entity_id: uuid.UUID | None,
     summary: str,
-    details: dict | None = None,
-    workspace_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID,
     actor_user_id: uuid.UUID | None = None,
+    details: dict | None = None,
 ) -> AuditLog:
     entry = AuditLog(
-        workspace_id=workspace_id if workspace_id is not None else default_workspace_id(db),
+        workspace_id=workspace_id,
         actor_user_id=actor_user_id,
         action=action,
         entity_type=entity_type,

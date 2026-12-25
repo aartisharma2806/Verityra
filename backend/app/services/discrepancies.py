@@ -320,13 +320,18 @@ def _base_query():
     )
 
 
-def get_record_or_404(db: Session, discrepancy_id: uuid.UUID) -> DiscrepancyRecord:
+def get_record_or_404(
+    db: Session, workspace_id: uuid.UUID, discrepancy_id: uuid.UUID
+) -> DiscrepancyRecord:
     record = db.scalars(
         _base_query()
         .options(
             selectinload(DiscrepancyRecord.reviews).joinedload(DiscrepancyReview.reviewer),
         )
-        .where(DiscrepancyRecord.id == discrepancy_id)
+        .where(
+            DiscrepancyRecord.id == discrepancy_id,
+            DiscrepancyRecord.workspace_id == workspace_id,
+        )
     ).unique().first()
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discrepancy not found")
@@ -336,6 +341,7 @@ def get_record_or_404(db: Session, discrepancy_id: uuid.UUID) -> DiscrepancyReco
 def list_discrepancies(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     q: str | None = None,
@@ -350,7 +356,7 @@ def list_discrepancies(
     sort: Literal["detected", "status", "severity"] = "detected",
     order: Literal["asc", "desc"] = "desc",
 ) -> DiscrepancyListResponse:
-    conditions = []
+    conditions = [DiscrepancyRecord.workspace_id == workspace_id]
     if not include_superseded:
         conditions.append(DiscrepancyRecord.superseded_by_id.is_(None))
     if category is not None:
@@ -421,32 +427,46 @@ def list_discrepancies(
     )
 
 
-def get_discrepancy(db: Session, discrepancy_id: uuid.UUID) -> DiscrepancyDetail:
-    return _to_detail(get_record_or_404(db, discrepancy_id))
+def get_discrepancy(
+    db: Session, workspace_id: uuid.UUID, discrepancy_id: uuid.UUID
+) -> DiscrepancyDetail:
+    return _to_detail(get_record_or_404(db, workspace_id, discrepancy_id))
 
 
-def get_summary(db: Session) -> DiscrepancySummaryResponse:
+def get_summary(db: Session, workspace_id: uuid.UUID) -> DiscrepancySummaryResponse:
     rows = db.execute(
         select(DiscrepancyRecord.status, func.count())
-        .where(DiscrepancyRecord.superseded_by_id.is_(None))
+        .where(
+            DiscrepancyRecord.workspace_id == workspace_id,
+            DiscrepancyRecord.superseded_by_id.is_(None),
+        )
         .group_by(DiscrepancyRecord.status)
     ).all()
     counts = {record_status: int(count) for record_status, count in rows}
     category_rows = db.execute(
         select(DiscrepancyRecord.category, func.count())
-        .where(DiscrepancyRecord.superseded_by_id.is_(None))
+        .where(
+            DiscrepancyRecord.workspace_id == workspace_id,
+            DiscrepancyRecord.superseded_by_id.is_(None),
+        )
         .group_by(DiscrepancyRecord.category)
     ).all()
     severity_rows = db.execute(
         select(DiscrepancyRecord.severity, func.count())
-        .where(DiscrepancyRecord.superseded_by_id.is_(None))
+        .where(
+            DiscrepancyRecord.workspace_id == workspace_id,
+            DiscrepancyRecord.superseded_by_id.is_(None),
+        )
         .group_by(DiscrepancyRecord.severity)
     ).all()
     superseded = int(
         db.scalar(
             select(func.count())
             .select_from(DiscrepancyRecord)
-            .where(DiscrepancyRecord.superseded_by_id.is_not(None))
+            .where(
+                DiscrepancyRecord.workspace_id == workspace_id,
+                DiscrepancyRecord.superseded_by_id.is_not(None),
+            )
         )
         or 0
     )
@@ -469,6 +489,7 @@ def get_summary(db: Session) -> DiscrepancySummaryResponse:
 
 def _create_evidence(
     *,
+    workspace_id: uuid.UUID,
     side: str,
     evidence_key: str,
     source_name: str,
@@ -482,6 +503,7 @@ def _create_evidence(
     source_document_id: uuid.UUID | None = None,
 ) -> DiscrepancyEvidence:
     return DiscrepancyEvidence(
+        workspace_id=workspace_id,
         side=side,
         evidence_key=evidence_key,
         source_name=source_name,
@@ -499,6 +521,7 @@ def _create_evidence(
 def _persist_finding(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     category: DiscrepancyCategory,
     entity_type: DiscrepancyEntityType,
     organization_id: uuid.UUID | None,
@@ -515,7 +538,10 @@ def _persist_finding(
     """Create, refresh or supersede one finding. Returns created|updated|unchanged|superseded."""
     fingerprint = _fingerprint(match_key, values)
     existing = db.scalar(
-        select(DiscrepancyRecord).where(DiscrepancyRecord.fingerprint == fingerprint)
+        select(DiscrepancyRecord).where(
+            DiscrepancyRecord.workspace_id == workspace_id,
+            DiscrepancyRecord.fingerprint == fingerprint,
+        )
     )
     if existing is not None:
         existing.last_detected_at = now
@@ -525,6 +551,7 @@ def _persist_finding(
     active = db.scalar(
         select(DiscrepancyRecord)
         .where(
+            DiscrepancyRecord.workspace_id == workspace_id,
             DiscrepancyRecord.match_key == match_key,
             DiscrepancyRecord.superseded_by_id.is_(None),
         )
@@ -532,6 +559,7 @@ def _persist_finding(
         .limit(1)
     )
     record = DiscrepancyRecord(
+        workspace_id=workspace_id,
         category=category,
         entity_type=entity_type,
         organization_id=organization_id,
@@ -591,10 +619,26 @@ def _group_records_by_field(
 
 def detect_discrepancies(
     db: Session,
+    workspace_id: uuid.UUID,
     *,
+    actor: User,
     organization_id: uuid.UUID | None = None,
     notice_id: uuid.UUID | None = None,
 ) -> DetectionResponse:
+    if organization_id is not None and db.scalar(
+        select(Organization.id).where(
+            Organization.id == organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    ) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    if notice_id is not None and db.scalar(
+        select(ProcurementNotice.id).where(
+            ProcurementNotice.id == notice_id,
+            ProcurementNotice.workspace_id == workspace_id,
+        )
+    ) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notice not found")
     now = datetime.now(timezone.utc)
     created = updated = unchanged = superseded = 0
     findings: dict[str, int] = {}
@@ -605,6 +649,7 @@ def detect_discrepancies(
             joinedload(SourceRecord.source_document),
             joinedload(SourceRecord.organization),
         )
+        .where(SourceRecord.workspace_id == workspace_id)
         .order_by(SourceRecord.created_at.asc())
     )
     if organization_id is not None:
@@ -635,6 +680,7 @@ def detect_discrepancies(
                     document = record.source_document
                     rows.append(
                         _create_evidence(
+                            workspace_id=workspace_id,
                             side=side,
                             evidence_key=f"record:{record.id}",
                             source_name=record.source_name,
@@ -652,6 +698,7 @@ def detect_discrepancies(
 
             result = _persist_finding(
                 db,
+                workspace_id=workspace_id,
                 category=category,
                 entity_type=DiscrepancyEntityType.ORGANIZATION,
                 organization_id=org_id,
@@ -685,7 +732,10 @@ def detect_discrepancies(
         .options(
             joinedload(ProcurementNoticeEvent.notice).joinedload(ProcurementNotice.source_document)
         )
-        .where(ProcurementNoticeEvent.event_type == NoticeEventType.FIELD_CHANGED)
+        .where(
+            ProcurementNoticeEvent.workspace_id == workspace_id,
+            ProcurementNoticeEvent.event_type == NoticeEventType.FIELD_CHANGED,
+        )
         .order_by(ProcurementNoticeEvent.created_at.asc())
     )
     if notice_id is not None:
@@ -701,13 +751,23 @@ def detect_discrepancies(
             continue
         field_label = PROCUREMENT_FIELD_LABELS.get(event.field_name, event.field_name)
         severity = PROCUREMENT_SEVERITY.get(event.field_name, DiscrepancySeverity.LOW)
-        new_version = db.get(ProcurementNoticeVersion, event.version_id) if event.version_id else None
+        new_version = (
+            db.scalar(
+                select(ProcurementNoticeVersion).where(
+                    ProcurementNoticeVersion.id == event.version_id,
+                    ProcurementNoticeVersion.workspace_id == workspace_id,
+                )
+            )
+            if event.version_id
+            else None
+        )
         old_version = None
         if new_version is not None:
             old_version = db.scalar(
                 select(ProcurementNoticeVersion)
                 .where(
                     ProcurementNoticeVersion.notice_id == notice.id,
+                    ProcurementNoticeVersion.workspace_id == workspace_id,
                     ProcurementNoticeVersion.created_at < new_version.created_at,
                 )
                 .order_by(ProcurementNoticeVersion.created_at.desc())
@@ -728,6 +788,7 @@ def detect_discrepancies(
             if old_version is not None:
                 rows.append(
                     _create_evidence(
+                        workspace_id=workspace_id,
                         side="a",
                         evidence_key=f"version:{old_version.id}:old",
                         source_name=old_version.source_name,
@@ -743,6 +804,7 @@ def detect_discrepancies(
             if new_version is not None:
                 rows.append(
                     _create_evidence(
+                        workspace_id=workspace_id,
                         side="b",
                         evidence_key=f"version:{new_version.id}:new",
                         source_name=new_version.source_name,
@@ -759,6 +821,7 @@ def detect_discrepancies(
 
         result = _persist_finding(
             db,
+            workspace_id=workspace_id,
             category=DiscrepancyCategory.PROCUREMENT_FIELD_CHANGE,
             entity_type=DiscrepancyEntityType.PROCUREMENT_NOTICE,
             organization_id=None,
@@ -801,6 +864,8 @@ def detect_discrepancies(
             "rule_version": RULE_VERSION,
             "findings_by_category": findings,
         },
+        workspace_id=workspace_id,
+        actor_user_id=actor.id,
     )
     try:
         db.commit()
@@ -836,16 +901,20 @@ def detect_discrepancies(
 
 def decide_discrepancy(
     db: Session,
+    workspace_id: uuid.UUID,
     discrepancy_id: uuid.UUID,
     decision: DiscrepancyReviewDecision,
     *,
     review_notes: str | None = None,
     reviewer_id: uuid.UUID | None = None,
-    actor: User | None = None,
+    actor: User,
 ) -> DiscrepancyDetail:
     record = db.scalars(
         select(DiscrepancyRecord)
-        .where(DiscrepancyRecord.id == discrepancy_id)
+        .where(
+            DiscrepancyRecord.id == discrepancy_id,
+            DiscrepancyRecord.workspace_id == workspace_id,
+        )
         .with_for_update()
     ).first()
     if record is None:
@@ -870,7 +939,10 @@ def decide_discrepancy(
 
     latest = db.scalar(
         select(DiscrepancyReview)
-        .where(DiscrepancyReview.discrepancy_id == record.id)
+        .where(
+            DiscrepancyReview.discrepancy_id == record.id,
+            DiscrepancyReview.workspace_id == workspace_id,
+        )
         .order_by(DiscrepancyReview.created_at.desc(), DiscrepancyReview.id.desc())
         .limit(1)
     )
@@ -888,6 +960,7 @@ def decide_discrepancy(
 
     reviewer = resolve_reviewer(db, reviewer_id, actor=actor)
     review = DiscrepancyReview(
+        workspace_id=workspace_id,
         discrepancy_id=record.id,
         reviewer_id=reviewer.id,
         decision=decision,
@@ -914,6 +987,7 @@ def decide_discrepancy(
             "reviewer_id": str(reviewer.id),
             "review_notes": review_notes,
         },
+        workspace_id=workspace_id,
         actor_user_id=reviewer.id,
     )
     try:
@@ -926,16 +1000,26 @@ def decide_discrepancy(
         ) from None
 
     db.expire_all()
-    return get_discrepancy(db, discrepancy_id)
+    return get_discrepancy(db, workspace_id, discrepancy_id)
 
 
-def list_history(db: Session, discrepancy_id: uuid.UUID) -> list[DiscrepancyReviewRead]:
-    if db.get(DiscrepancyRecord, discrepancy_id) is None:
+def list_history(
+    db: Session, workspace_id: uuid.UUID, discrepancy_id: uuid.UUID
+) -> list[DiscrepancyReviewRead]:
+    if db.scalar(
+        select(DiscrepancyRecord.id).where(
+            DiscrepancyRecord.id == discrepancy_id,
+            DiscrepancyRecord.workspace_id == workspace_id,
+        )
+    ) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Discrepancy not found")
     reviews = db.scalars(
         select(DiscrepancyReview)
         .options(joinedload(DiscrepancyReview.reviewer))
-        .where(DiscrepancyReview.discrepancy_id == discrepancy_id)
+        .where(
+            DiscrepancyReview.discrepancy_id == discrepancy_id,
+            DiscrepancyReview.workspace_id == workspace_id,
+        )
         .order_by(DiscrepancyReview.created_at.desc(), DiscrepancyReview.id.desc())
     ).unique().all()
     return [_review_read(review) for review in reviews]

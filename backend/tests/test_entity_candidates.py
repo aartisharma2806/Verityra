@@ -122,6 +122,7 @@ def test_reversed_duplicate_pair_is_rejected_by_database_constraint(auth_client,
     assert str(candidate.organization_a_id) < str(candidate.organization_b_id)
 
     reversed_candidate = EntityCandidate(
+        workspace_id=candidate.workspace_id,
         organization_a_id=candidate.organization_b_id,
         organization_b_id=candidate.organization_a_id,
         match_score=50,
@@ -141,6 +142,7 @@ def test_same_organization_pair_is_rejected_by_database_constraint(auth_client, 
     org_id = uuid.UUID(org["id"])
     db_session.add(
         EntityCandidate(
+            workspace_id=auth_client.workspace_id,
             organization_a_id=org_id,
             organization_b_id=org_id,
             match_score=100,
@@ -158,6 +160,7 @@ def test_same_organization_pair_is_rejected_by_database_constraint(auth_client, 
 def test_matching_identifier_is_surfaced_in_candidate(auth_client, db_session: Session):
     _create_org(auth_client, canonical_name="Halden Analytics Group", registration_identifier="NO-SAME-778899", country="Norway")
     other = Organization(
+        workspace_id=auth_client.workspace_id,
         canonical_name="Haldane Data Collective",
         registration_identifier="no same 778899",
         country="Norway",

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { useWorkspace } from '../../app/workspace';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, ErrorState, Skeleton } from '../../components/ui/States';
@@ -136,6 +137,7 @@ export function RelationshipPanel({
     (signal) => getRelationship(relationshipId, signal),
     [relationshipId, refreshKey],
   );
+  const { canWriteData, canReview } = useWorkspace();
   const [addOpen, setAddOpen] = useState(false);
   const [dialogAction, setDialogAction] = useState<RelationshipReviewDecision | null>(null);
 
@@ -230,7 +232,7 @@ export function RelationshipPanel({
             <h3 className="text-[13px] font-semibold text-ink">Supporting evidence</h3>
             <Badge tone="outline">{data.evidence.length}</Badge>
           </div>
-          {data.status === 'proposed' ? (
+          {data.status === 'proposed' && canWriteData ? (
             <Button variant="secondary" size="sm" onClick={() => setAddOpen(true)}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Add evidence
@@ -258,50 +260,58 @@ export function RelationshipPanel({
         className="rounded-card border border-line bg-canvas/60 px-3.5 py-3.5"
       >
         <h3 className="text-[13px] font-semibold text-ink">Review decision</h3>
-        {data.allowed_actions.length > 0 ? (
+        {data.allowed_actions.length > 0 && (canReview || canWriteData) ? (
           <>
             <p className="mt-1 text-[12px] leading-5 text-muted">
-              Submit the link for review, mark it verified with stored evidence, or reject it. A
-              verified or rejected decision is final.
+              Analysts and Admins submit a link for review. Reviewers and Admins verify or reject it
+              with stored evidence. A verified or rejected decision is final.
             </p>
             <div className="mt-3 flex flex-col gap-2">
-              <Button
-                size="md"
-                onClick={() => setDialogAction('verify')}
-                disabled={!canVerify}
-                className="w-full"
-              >
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                Verify relationship
-              </Button>
-              {!canVerify ? (
-                <p className="text-[11px] leading-4 text-muted">
-                  Add at least one stored evidence row before verifying.
-                </p>
+              {canReview ? (
+                <>
+                  <Button
+                    size="md"
+                    onClick={() => setDialogAction('verify')}
+                    disabled={!canVerify}
+                    className="w-full"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Verify relationship
+                  </Button>
+                  {!canVerify ? (
+                    <p className="text-[11px] leading-4 text-muted">
+                      Add at least one stored evidence row before verifying.
+                    </p>
+                  ) : null}
+                </>
               ) : null}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <Button
-                  variant="secondary"
-                  size="md"
-                  onClick={() => setDialogAction('submit_for_review')}
-                  className="w-full"
-                >
-                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                  Submit for review
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="md"
-                  onClick={() => setDialogAction('reject')}
-                  className="w-full border-discrepancy/40 text-ink hover:bg-discrepancy-soft"
-                >
-                  <X className="h-3.5 w-3.5 text-discrepancy" aria-hidden="true" />
-                  Reject relationship
-                </Button>
+                {canWriteData ? (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => setDialogAction('submit_for_review')}
+                    className="w-full"
+                  >
+                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    Submit for review
+                  </Button>
+                ) : null}
+                {canReview ? (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => setDialogAction('reject')}
+                    className="w-full border-discrepancy/40 text-ink hover:bg-discrepancy-soft"
+                  >
+                    <X className="h-3.5 w-3.5 text-discrepancy" aria-hidden="true" />
+                    Reject relationship
+                  </Button>
+                ) : null}
               </div>
             </div>
             <p className="mt-3 text-[11px] leading-4 text-muted">
-              Actions are recorded under your signed-in account.
+              Actions are recorded under your signed-in account and follow your workspace role.
             </p>
           </>
         ) : (

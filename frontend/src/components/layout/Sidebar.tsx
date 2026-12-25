@@ -10,7 +10,7 @@ import {
 import { Link, useLocation } from 'react-router-dom';
 
 import { isNavItemActive, NAV_SECTIONS, type NavItem } from '../../app/navigation';
-import { useWorkspace } from '../../app/workspace';
+import { useWorkspace, workspaceRoleLabel } from '../../app/workspace';
 import { cn } from '../../lib/cn';
 import { BrandMark } from '../brand/BrandMark';
 import { menuContentClass, menuItemClass } from '../ui/overlays';
@@ -26,6 +26,8 @@ interface SidebarContentProps {
 
 function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
   const { workspace, workspaces, setWorkspaceId } = useWorkspace();
+  if (!workspace) return null;
+  const workspaceInitial = workspace.name.trim().charAt(0).toUpperCase() || 'W';
 
   const trigger = (
     <button
@@ -37,7 +39,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
       )}
     >
       <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-accent text-[12px] font-bold text-white">
-        {workspace.initial}
+        {workspaceInitial}
       </span>
       {!collapsed ? (
         <>
@@ -46,7 +48,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
               {workspace.name}
             </span>
             <span className="block truncate text-[10.5px] leading-4 text-lavender/60">
-              {workspace.note}
+              {workspaceRoleLabel(workspace.role)}
             </span>
           </span>
           <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-lavender/55" aria-hidden="true" />
@@ -74,7 +76,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
           className={cn(menuContentClass, 'w-[252px]')}
         >
           <DropdownMenu.Label className="px-2.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Demo workspaces
+            Your workspaces
           </DropdownMenu.Label>
           {workspaces.map((item) => {
             const selected = item.id === workspace.id;
@@ -85,13 +87,15 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
                 className={cn(menuItemClass, 'items-start')}
               >
                 <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-brand-tint text-[11px] font-bold text-brand">
-                  {item.initial}
+                  {item.name.trim().charAt(0).toUpperCase() || 'W'}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-semibold leading-5 text-ink">
                     {item.name}
                   </span>
-                  <span className="block text-[11px] leading-4 text-muted">{item.note}</span>
+                  <span className="block text-[11px] leading-4 text-muted">
+                    {workspaceRoleLabel(item.role)}
+                  </span>
                 </span>
                 {selected ? (
                   <Check className="mt-1 h-4 w-4 shrink-0 text-accent-strong" aria-hidden="true" />
@@ -101,7 +105,7 @@ function WorkspaceSwitcher({ collapsed }: { collapsed: boolean }) {
           })}
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
           <p className="px-2.5 pb-1 pt-1 text-[11px] leading-4 text-muted">
-            Workspace switching is local demo state in Milestone 1.
+            Data reloads for the selected workspace. Access follows your membership and role.
           </p>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

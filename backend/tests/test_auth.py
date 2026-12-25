@@ -18,6 +18,7 @@ from tests.conftest import TEST_PASSWORD, RecordingEmailSender
 
 AUTH = "/api/v1/auth"
 PASSWORD = "Correct-Horse-Battery-9"
+WORKSPACE_ID = "11111111-1111-4111-8111-111111111111"
 
 
 def _email() -> str:
@@ -215,13 +216,13 @@ def test_access_token_with_a_bad_signature_is_rejected(client):
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("get", "/api/v1/organizations"),
-        ("post", "/api/v1/organizations"),
-        ("get", "/api/v1/evidence/summary"),
-        ("get", "/api/v1/discrepancies"),
-        ("get", "/api/v1/procurement/notices"),
-        ("get", "/api/v1/relationships"),
-        ("get", "/api/v1/reports"),
+        ("get", f"/api/v1/workspaces/{WORKSPACE_ID}/organizations"),
+        ("post", f"/api/v1/workspaces/{WORKSPACE_ID}/organizations"),
+        ("get", f"/api/v1/workspaces/{WORKSPACE_ID}/evidence/summary"),
+        ("get", f"/api/v1/workspaces/{WORKSPACE_ID}/discrepancies"),
+        ("get", f"/api/v1/workspaces/{WORKSPACE_ID}/procurement/notices"),
+        ("get", f"/api/v1/workspaces/{WORKSPACE_ID}/relationships"),
+        ("get", f"/api/v1/workspaces/{WORKSPACE_ID}/reports"),
         ("get", "/health"),
     ],
 )
@@ -236,8 +237,12 @@ def test_business_endpoints_require_authentication(client, method, path):
 
 def test_authenticated_user_can_use_business_endpoints(client):
     registered = _register(client).json()
+    workspace_id = registered["user"]["memberships"][0]["workspace_id"]
     bearer = {"Authorization": f"Bearer {registered['access_token']}"}
-    assert client.get("/api/v1/organizations", headers=bearer).status_code == 200
+    assert (
+        client.get(f"/api/v1/workspaces/{workspace_id}/organizations", headers=bearer).status_code
+        == 200
+    )
 
 
 def test_unverified_user_is_blocked_when_verification_is_required(client, db_session: Session):
@@ -248,8 +253,9 @@ def test_unverified_user_is_blocked_when_verification_is_required(client, db_ses
     fastapi_app.dependency_overrides[settings_dependency] = lambda: settings
     registered = _register(client)
     assert registered.status_code == 201
+    workspace_id = registered.json()["user"]["memberships"][0]["workspace_id"]
     bearer = {"Authorization": f"Bearer {registered.json()['access_token']}"}
-    blocked = client.get("/api/v1/organizations", headers=bearer)
+    blocked = client.get(f"/api/v1/workspaces/{workspace_id}/organizations", headers=bearer)
     assert blocked.status_code == 403
     assert blocked.json()["detail"] == "Verify your email address before using Verityra."
 

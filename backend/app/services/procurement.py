@@ -498,6 +498,7 @@ def _provenance_entry(value, *, version, source_name, source_identifier, source_
 def _add_version(db, notice, *, values, supplier_names, source_name, source_identifier, source_url, retrieved_at, import_job_id, raw_payload, change_summary):
     snapshot = _snapshot(values, supplier_names)
     version = ProcurementNoticeVersion(
+        workspace_id=notice.workspace_id,
         notice_id=notice.id,
         import_job_id=import_job_id,
         source_document_id=notice.source_document_id,
@@ -551,7 +552,7 @@ def _org_snapshot(organization):
     )
 
 
-def best_organization_match(db, recorded_name):
+def best_organization_match(db, workspace_id, recorded_name):
     settings = get_settings()
     threshold = float(settings.procurement_match_threshold)
     incoming = OrganizationSnapshot(
@@ -560,7 +561,11 @@ def best_organization_match(db, recorded_name):
         normalized_name=normalize_name(recorded_name),
     )
     organizations = db.scalars(
-        select(Organization).options(selectinload(Organization.aliases)).order_by(Organization.id.asc()).limit(5000)
+        select(Organization)
+        .options(selectinload(Organization.aliases))
+        .where(Organization.workspace_id == workspace_id)
+        .order_by(Organization.id.asc())
+        .limit(5000)
     ).all()
 
     best = None
@@ -589,9 +594,10 @@ def _match_signals(scored, recorded_name, organization):
     }
 
 
-def _add_link(db, notice, organization, *, role, recorded_name, now, match_status, match_score, match_explanation, match_signals, match_method):
+def _add_link(db, workspace_id, notice, organization, *, role, recorded_name, now, match_status, match_score, match_explanation, match_signals, match_method):
     existing = db.scalar(
         select(ProcurementNoticeOrganization.id).where(
+            ProcurementNoticeOrganization.workspace_id == workspace_id,
             ProcurementNoticeOrganization.notice_id == notice.id,
             ProcurementNoticeOrganization.organization_id == organization.id,
             ProcurementNoticeOrganization.role == role,
@@ -601,6 +607,7 @@ def _add_link(db, notice, organization, *, role, recorded_name, now, match_statu
         return None
 
     record = SourceRecord(
+        workspace_id=workspace_id,
         organization_id=organization.id,
         source_document_id=notice.source_document_id,
         source_name=notice.source_name,
@@ -614,6 +621,7 @@ def _add_link(db, notice, organization, *, role, recorded_name, now, match_statu
     db.flush()
 
     link = ProcurementNoticeOrganization(
+        workspace_id=workspace_id,
         notice_id=notice.id,
         organization_id=organization.id,
         role=role,
@@ -636,6 +644,7 @@ def _add_link(db, notice, organization, *, role, recorded_name, now, match_statu
         message = f"Possible {role_label} match: {recorded_name} linked to {organization.canonical_name} with a rule score of {match_score}. The match needs review."
     db.add(
         ProcurementNoticeEvent(
+            workspace_id=workspace_id,
             notice_id=notice.id,
             version_id=None,
             event_type=NoticeEventType.ORGANIZATION_LINKED,
@@ -649,10 +658,11 @@ def _add_link(db, notice, organization, *, role, recorded_name, now, match_statu
     return link
 
 
-def _ensure_links(db, notice, *, supplier_names, now, explicit_issuer_id=None, allow_issuer_match=True):
+def _ensure_links(db, workspace_id, notice, *, supplier_names, now, explicit_issuer_id=None, allow_issuer_match=True):
     issuer_link_exists = db.scalar(
         select(ProcurementNoticeOrganization.id)
         .where(
+            ProcurementNoticeOrganization.workspace_id == workspace_id,
             ProcurementNoticeOrganization.notice_id == notice.id,
             ProcurementNoticeOrganization.role == NoticeRole.ISSUER,
         )
@@ -660,22 +670,27 @@ def _ensure_links(db, notice, *, supplier_names, now, explicit_issuer_id=None, a
     )
 
     if explicit_issuer_id is not None and issuer_link_exists is None:
-        organization = db.get(Organization, explicit_issuer_id)
+        organization = db.scalar(
+            select(Organization).where(
+                Organization.id == explicit_issuer_id,
+                Organization.workspace_id == workspace_id,
+            )
+        )
         if organization is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issuing organization not found")
         _add_link(
-            db, notice, organization, role=NoticeRole.ISSUER,
+            db, workspace_id, notice, organization, role=NoticeRole.ISSUER,
             recorded_name=notice.issuing_organization_name or organization.canonical_name,
             now=now, match_status=MatchStatus.CONFIRMED, match_score=None,
             match_explanation="The analyst selected this organization during manual notice entry. No automated score was used.",
             match_signals=None, match_method="manual",
         )
     elif allow_issuer_match and issuer_link_exists is None and notice.issuing_organization_name:
-        best = best_organization_match(db, notice.issuing_organization_name)
+        best = best_organization_match(db, workspace_id, notice.issuing_organization_name)
         if best is not None:
             organization, scored = best
             _add_link(
-                db, notice, organization, role=NoticeRole.ISSUER,
+                db, workspace_id, notice, organization, role=NoticeRole.ISSUER,
                 recorded_name=notice.issuing_organization_name,
                 now=now, match_status=MatchStatus.PROPOSED, match_score=scored["score"],
                 match_explanation=scored["explanation"],
@@ -684,12 +699,12 @@ def _ensure_links(db, notice, *, supplier_names, now, explicit_issuer_id=None, a
             )
 
     for supplier_name in supplier_names:
-        best = best_organization_match(db, supplier_name)
+        best = best_organization_match(db, workspace_id, supplier_name)
         if best is None:
             continue
         organization, scored = best
         _add_link(
-            db, notice, organization, role=NoticeRole.SUPPLIER,
+            db, workspace_id, notice, organization, role=NoticeRole.SUPPLIER,
             recorded_name=supplier_name,
             now=now, match_status=MatchStatus.PROPOSED, match_score=scored["score"],
             match_explanation=scored["explanation"],
@@ -703,8 +718,9 @@ def _apply_values(notice, values):
         setattr(notice, field, values.get(field))
 
 
-def _create_notice(db, *, values, supplier_names, source_name, source_type, source_identifier, dedupe_key, import_job_id, raw_payload, now, explicit_issuer_id=None):
+def _create_notice(db, workspace_id, *, values, supplier_names, source_name, source_type, source_identifier, dedupe_key, import_job_id, raw_payload, now, actor, explicit_issuer_id=None):
     document = SourceDocument(
+        workspace_id=workspace_id,
         title=values["title"],
         source_name=source_name,
         document_type=DocumentType.PROCUREMENT_NOTICE,
@@ -716,6 +732,7 @@ def _create_notice(db, *, values, supplier_names, source_name, source_type, sour
     db.flush()
 
     notice = ProcurementNotice(
+        workspace_id=workspace_id,
         source_document_id=document.id,
         source_name=source_name,
         source_type=source_type,
@@ -750,6 +767,7 @@ def _create_notice(db, *, values, supplier_names, source_name, source_type, sour
 
     identifier_note = source_identifier or dedupe_key
     db.add(ProcurementNoticeEvent(
+        workspace_id=workspace_id,
         notice_id=notice.id,
         version_id=version.id,
         event_type=NoticeEventType.CREATED,
@@ -757,7 +775,7 @@ def _create_notice(db, *, values, supplier_names, source_name, source_type, sour
         created_at=now,
     ))
 
-    _ensure_links(db, notice, supplier_names=supplier_names, now=now, explicit_issuer_id=explicit_issuer_id)
+    _ensure_links(db, workspace_id, notice, supplier_names=supplier_names, now=now, explicit_issuer_id=explicit_issuer_id)
 
     record_audit(
         db, action="procurement.notice_created", entity_type="procurement_notice", entity_id=notice.id,
@@ -771,6 +789,8 @@ def _create_notice(db, *, values, supplier_names, source_name, source_type, sour
             "has_source_url": notice.source_url is not None,
             "version_id": str(version.id),
         },
+        workspace_id=workspace_id,
+        actor_user_id=actor.id,
     )
     return notice
 
@@ -785,7 +805,7 @@ def _same_value(current, incoming):
     return current == incoming
 
 
-def _update_notice(db, notice, *, values, supplier_names, source_identifier, import_job_id, raw_payload, now):
+def _update_notice(db, notice, *, values, supplier_names, source_identifier, import_job_id, raw_payload, now, actor):
     changes = []
     for field, label in TRACKED_FIELDS:
         incoming = values.get(field)
@@ -819,6 +839,7 @@ def _update_notice(db, notice, *, values, supplier_names, source_identifier, imp
             retrieved_at=now, changed_at=now,
         )
         db.add(ProcurementNoticeEvent(
+            workspace_id=notice.workspace_id,
             notice_id=notice.id,
             version_id=version.id,
             event_type=NoticeEventType.FIELD_CHANGED,
@@ -832,6 +853,7 @@ def _update_notice(db, notice, *, values, supplier_names, source_identifier, imp
     notice.last_seen_at = now
     notice.last_changed_at = now
     db.add(ProcurementNoticeEvent(
+        workspace_id=notice.workspace_id,
         notice_id=notice.id,
         version_id=version.id,
         event_type=NoticeEventType.UPDATED,
@@ -847,12 +869,16 @@ def _update_notice(db, notice, *, values, supplier_names, source_identifier, imp
             "changed_fields": {field: {"from": _display(old), "to": _display(new)} for field, _label, old, new in changes},
             "import_job_id": str(import_job_id) if import_job_id else None,
         },
+        workspace_id=notice.workspace_id,
+        actor_user_id=actor.id,
     )
     return True, changes
 
 
-def _new_import_job(db, *, source_name, source_type, mode, file_name):
+def _new_import_job(db, workspace_id, *, source_name, source_type, mode, file_name, actor):
     job = ProcurementImportJob(
+        workspace_id=workspace_id,
+        created_by_id=actor.id,
         source_name=source_name,
         source_type=source_type,
         mode=mode,
@@ -894,6 +920,7 @@ def _job_read(job):
 def _store_job_issues(db, job, issues):
     for issue in issues:
         db.add(ProcurementImportError(
+            workspace_id=job.workspace_id,
             job_id=job.id,
             row_number=issue.row_number,
             severity=issue.severity,
@@ -903,7 +930,7 @@ def _store_job_issues(db, job, issues):
         ))
 
 
-def preview_csv(db, *, csv_text, source_name, file_name):
+def preview_csv(db, workspace_id, *, csv_text, source_name, file_name):
     settings = get_settings()
     max_rows = int(settings.procurement_csv_max_rows)
     rows, columns, missing, file_issues = _parse_csv(csv_text)
@@ -938,7 +965,13 @@ def preview_csv(db, *, csv_text, source_name, file_name):
             values.get("publication_date"),
             values.get("issuing_organization_name"),
         )
-        existing = db.scalar(select(ProcurementNotice.id).where(ProcurementNotice.source_name == source_name, ProcurementNotice.dedupe_key == dedupe_key))
+        existing = db.scalar(
+            select(ProcurementNotice.id).where(
+                ProcurementNotice.workspace_id == workspace_id,
+                ProcurementNotice.source_name == source_name,
+                ProcurementNotice.dedupe_key == dedupe_key,
+            )
+        )
         if dedupe_key in seen_keys:
             duplicate_rows += 1
             issues.append(_issue(row["row_number"], ImportSeverity.WARNING, "source_identifier", "This row repeats a key that appears earlier in the file. The repeated row will be skipped."))
@@ -997,7 +1030,7 @@ def _preview_row(row, issues, action, existing_notice_id):
     )
 
 
-def import_csv(db, *, csv_text, source_name, source_type, file_name):
+def import_csv(db, workspace_id, *, csv_text, source_name, source_type, file_name, actor):
     settings = get_settings()
     max_rows = int(settings.procurement_csv_max_rows)
     now = datetime.now(timezone.utc)
@@ -1007,7 +1040,7 @@ def import_csv(db, *, csv_text, source_name, source_type, file_name):
     if len(rows) > max_rows:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"The CSV file has more than {max_rows} rows. Split the file and import it in parts.")
 
-    job = _new_import_job(db, source_name=source_name, source_type=source_type, mode=ImportMode.CSV, file_name=file_name)
+    job = _new_import_job(db, workspace_id, source_name=source_name, source_type=source_type, mode=ImportMode.CSV, file_name=file_name, actor=actor)
     job.total_rows = len(rows)
     _store_job_issues(db, job, file_issues)
 
@@ -1040,19 +1073,25 @@ def import_csv(db, *, csv_text, source_name, source_type, file_name):
             continue
         seen_keys.add(dedupe_key)
 
-        notice = db.scalar(select(ProcurementNotice).where(ProcurementNotice.source_name == source_name, ProcurementNotice.dedupe_key == dedupe_key))
+        notice = db.scalar(
+            select(ProcurementNotice).where(
+                ProcurementNotice.workspace_id == workspace_id,
+                ProcurementNotice.source_name == source_name,
+                ProcurementNotice.dedupe_key == dedupe_key,
+            )
+        )
         if notice is None:
-            notice = _create_notice(db, values=values, supplier_names=row["supplier_names"], source_name=source_name, source_type=source_type, source_identifier=source_identifier, dedupe_key=dedupe_key, import_job_id=job.id, raw_payload={"csv_row": row["raw"]}, now=now)
+            notice = _create_notice(db, workspace_id, values=values, supplier_names=row["supplier_names"], source_name=source_name, source_type=source_type, source_identifier=source_identifier, dedupe_key=dedupe_key, import_job_id=job.id, raw_payload={"csv_row": row["raw"]}, now=now, actor=actor)
             created += 1
             touched.append(notice.id)
         else:
-            changed, _changes = _update_notice(db, notice, values=values, supplier_names=row["supplier_names"], source_identifier=source_identifier, import_job_id=job.id, raw_payload={"csv_row": row["raw"]}, now=now)
+            changed, _changes = _update_notice(db, notice, values=values, supplier_names=row["supplier_names"], source_identifier=source_identifier, import_job_id=job.id, raw_payload={"csv_row": row["raw"]}, now=now, actor=actor)
             if changed:
                 updated += 1
                 touched.append(notice.id)
             else:
                 unchanged += 1
-            _ensure_links(db, notice, supplier_names=row["supplier_names"], now=now, allow_issuer_match=False)
+            _ensure_links(db, workspace_id, notice, supplier_names=row["supplier_names"], now=now, allow_issuer_match=False)
 
         _store_job_issues(db, job, issues)
         warning_count += sum(1 for issue in issues if issue.severity == ImportSeverity.WARNING)
@@ -1086,6 +1125,8 @@ def import_csv(db, *, csv_text, source_name, source_type, file_name):
             "errors": error_count,
             "warnings": warning_count,
         },
+        workspace_id=workspace_id,
+        actor_user_id=actor.id,
     )
 
     try:
@@ -1105,7 +1146,7 @@ def import_csv(db, *, csv_text, source_name, source_type, file_name):
     )
 
 
-def create_notice(db, payload):
+def create_notice(db, workspace_id, payload, *, actor):
     now = datetime.now(timezone.utc)
     values = {
         "title": payload.title,
@@ -1122,24 +1163,35 @@ def create_notice(db, payload):
         "source_url": payload.source_url,
     }
     dedupe_key = _stable_key(payload.source_identifier, payload.reference_number, payload.title, payload.publication_date, payload.issuing_organization_name)
-    existing = db.scalar(select(ProcurementNotice.id).where(ProcurementNotice.source_name == payload.source_name, ProcurementNotice.dedupe_key == dedupe_key))
+    existing = db.scalar(
+        select(ProcurementNotice.id).where(
+            ProcurementNotice.workspace_id == workspace_id,
+            ProcurementNotice.source_name == payload.source_name,
+            ProcurementNotice.dedupe_key == dedupe_key,
+        )
+    )
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A notice with this source and source identifier already exists.")
 
-    if payload.issuing_organization_id is not None and db.get(Organization, payload.issuing_organization_id) is None:
+    if payload.issuing_organization_id is not None and db.scalar(
+        select(Organization.id).where(
+            Organization.id == payload.issuing_organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    ) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issuing organization not found")
 
-    job = _new_import_job(db, source_name=payload.source_name, source_type=payload.source_type, mode=ImportMode.MANUAL, file_name=None)
+    job = _new_import_job(db, workspace_id, source_name=payload.source_name, source_type=payload.source_type, mode=ImportMode.MANUAL, file_name=None, actor=actor)
     job.total_rows = 1
     job.status = ImportJobStatus.COMPLETED
     job.completed_at = now
 
     notice = _create_notice(
-        db, values=values, supplier_names=payload.supplier_names,
+        db, workspace_id, values=values, supplier_names=payload.supplier_names,
         source_name=payload.source_name, source_type=payload.source_type,
         source_identifier=payload.source_identifier, dedupe_key=dedupe_key,
         import_job_id=job.id, raw_payload=payload.model_dump(mode="json"), now=now,
-        explicit_issuer_id=payload.issuing_organization_id,
+        actor=actor, explicit_issuer_id=payload.issuing_organization_id,
     )
     job.created_count = 1
     job.summary = "Manual notice created."
@@ -1152,10 +1204,10 @@ def create_notice(db, payload):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A notice with this source and source identifier already exists.") from None
 
     db.expire_all()
-    return get_notice_detail(db, notice.id)
+    return get_notice_detail(db, workspace_id, notice.id)
 
 
-def _notice_or_404(db, notice_id):
+def _notice_or_404(db, workspace_id, notice_id):
     notice = db.scalars(
         select(ProcurementNotice)
         .options(
@@ -1163,7 +1215,10 @@ def _notice_or_404(db, notice_id):
             selectinload(ProcurementNotice.organization_links).joinedload(ProcurementNoticeOrganization.organization),
             selectinload(ProcurementNotice.organization_links).selectinload(ProcurementNoticeOrganization.reviews).joinedload(ProcurementNoticeMatchReview.reviewer),
         )
-        .where(ProcurementNotice.id == notice_id)
+        .where(
+            ProcurementNotice.id == notice_id,
+            ProcurementNotice.workspace_id == workspace_id,
+        )
     ).unique().first()
     if notice is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notice not found")
@@ -1236,14 +1291,18 @@ def _pending_count_expression():
     return (select(func.count(ProcurementNoticeOrganization.id)).where(ProcurementNoticeOrganization.notice_id == ProcurementNotice.id, ProcurementNoticeOrganization.match_status == MatchStatus.PROPOSED).correlate(ProcurementNotice).scalar_subquery())
 
 
-def _issuer_links_for(db, notice_ids):
+def _issuer_links_for(db, workspace_id, notice_ids):
     grouped = {}
     if not notice_ids:
         return grouped
     links = db.scalars(
         select(ProcurementNoticeOrganization)
         .options(joinedload(ProcurementNoticeOrganization.organization))
-        .where(ProcurementNoticeOrganization.notice_id.in_(notice_ids), ProcurementNoticeOrganization.role == NoticeRole.ISSUER)
+        .where(
+            ProcurementNoticeOrganization.workspace_id == workspace_id,
+            ProcurementNoticeOrganization.notice_id.in_(notice_ids),
+            ProcurementNoticeOrganization.role == NoticeRole.ISSUER,
+        )
         .order_by(ProcurementNoticeOrganization.created_at.asc())
     ).all()
     for link in links:
@@ -1251,8 +1310,8 @@ def _issuer_links_for(db, notice_ids):
     return grouped
 
 
-def list_notices(db, *, page, page_size, q=None, notice_status=None, category=None, location=None, issuing_organization_id=None, linked_organization_id=None, has_pending_matches=None, published_from=None, published_to=None, closing_before=None, closing_after=None, first_seen_after=None, sort="first_seen", order="desc"):
-    conditions = []
+def list_notices(db, workspace_id, *, page, page_size, q=None, notice_status=None, category=None, location=None, issuing_organization_id=None, linked_organization_id=None, has_pending_matches=None, published_from=None, published_to=None, closing_before=None, closing_after=None, first_seen_after=None, sort="first_seen", order="desc"):
+    conditions = [ProcurementNotice.workspace_id == workspace_id]
     if q and q.strip():
         pattern = f"%{escape_like(' '.join(q.split()))}%"
         conditions.append(or_(
@@ -1279,11 +1338,11 @@ def list_notices(db, *, page, page_size, q=None, notice_status=None, category=No
     if first_seen_after is not None:
         conditions.append(ProcurementNotice.first_seen_at >= _as_utc(first_seen_after))
     if issuing_organization_id is not None:
-        conditions.append(select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.notice_id == ProcurementNotice.id, ProcurementNoticeOrganization.role == NoticeRole.ISSUER, ProcurementNoticeOrganization.organization_id == issuing_organization_id).correlate(ProcurementNotice).exists())
+        conditions.append(select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.workspace_id == ProcurementNotice.workspace_id, ProcurementNoticeOrganization.notice_id == ProcurementNotice.id, ProcurementNoticeOrganization.role == NoticeRole.ISSUER, ProcurementNoticeOrganization.organization_id == issuing_organization_id).correlate(ProcurementNotice).exists())
     if linked_organization_id is not None:
-        conditions.append(select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.notice_id == ProcurementNotice.id, ProcurementNoticeOrganization.organization_id == linked_organization_id).correlate(ProcurementNotice).exists())
+        conditions.append(select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.workspace_id == ProcurementNotice.workspace_id, ProcurementNoticeOrganization.notice_id == ProcurementNotice.id, ProcurementNoticeOrganization.organization_id == linked_organization_id).correlate(ProcurementNotice).exists())
     if has_pending_matches is not None:
-        pending_exists = select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.notice_id == ProcurementNotice.id, ProcurementNoticeOrganization.match_status == MatchStatus.PROPOSED).correlate(ProcurementNotice).exists()
+        pending_exists = select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.workspace_id == ProcurementNotice.workspace_id, ProcurementNoticeOrganization.notice_id == ProcurementNotice.id, ProcurementNoticeOrganization.match_status == MatchStatus.PROPOSED).correlate(ProcurementNotice).exists()
         conditions.append(pending_exists if has_pending_matches else ~pending_exists)
 
     total = db.scalar(select(func.count()).select_from(ProcurementNotice).where(*conditions)) or 0
@@ -1307,7 +1366,7 @@ def list_notices(db, *, page, page_size, q=None, notice_status=None, category=No
         .limit(page_size)
     ).all()
     notice_ids = [row[0].id for row in rows]
-    issuer_links = _issuer_links_for(db, notice_ids)
+    issuer_links = _issuer_links_for(db, workspace_id, notice_ids)
     items = [_summary_from_notice(notice, issuer_links.get(notice.id, []), supplier_count=int(supplier_count or 0), pending_count=int(pending_count or 0)) for notice, supplier_count, pending_count in rows]
     return NoticeListResponse(items=items, **_page_meta(total, page, page_size))
 
@@ -1333,14 +1392,14 @@ def _field_provenance(notice):
     return items
 
 
-def get_notice_detail(db, notice_id):
-    notice = _notice_or_404(db, notice_id)
+def get_notice_detail(db, workspace_id, notice_id):
+    notice = _notice_or_404(db, workspace_id, notice_id)
     links = sorted(notice.organization_links, key=lambda link: (link.created_at, str(link.id)))
     supplier_count = sum(1 for link in links if link.role == NoticeRole.SUPPLIER)
     pending_count = sum(1 for link in links if link.match_status == MatchStatus.PROPOSED)
-    version_count = db.scalar(select(func.count()).select_from(ProcurementNoticeVersion).where(ProcurementNoticeVersion.notice_id == notice.id)) or 0
-    latest = db.scalars(select(ProcurementNoticeVersion).where(ProcurementNoticeVersion.notice_id == notice.id).order_by(ProcurementNoticeVersion.created_at.desc(), ProcurementNoticeVersion.id.desc()).limit(1)).first()
-    created_event_at = db.scalar(select(func.min(ProcurementNoticeEvent.created_at)).where(ProcurementNoticeEvent.notice_id == notice.id, ProcurementNoticeEvent.event_type == NoticeEventType.CREATED))
+    version_count = db.scalar(select(func.count()).select_from(ProcurementNoticeVersion).where(ProcurementNoticeVersion.workspace_id == workspace_id, ProcurementNoticeVersion.notice_id == notice.id)) or 0
+    latest = db.scalars(select(ProcurementNoticeVersion).where(ProcurementNoticeVersion.workspace_id == workspace_id, ProcurementNoticeVersion.notice_id == notice.id).order_by(ProcurementNoticeVersion.created_at.desc(), ProcurementNoticeVersion.id.desc()).limit(1)).first()
+    created_event_at = db.scalar(select(func.min(ProcurementNoticeEvent.created_at)).where(ProcurementNoticeEvent.workspace_id == workspace_id, ProcurementNoticeEvent.notice_id == notice.id, ProcurementNoticeEvent.event_type == NoticeEventType.CREATED))
     summary = _summary_from_notice(notice, links, supplier_count=supplier_count, pending_count=pending_count)
     return NoticeDetail(
         **summary.model_dump(),
@@ -1389,41 +1448,41 @@ def _event_read(event, notice_title):
     )
 
 
-def list_notice_versions(db, notice_id):
-    notice = db.get(ProcurementNotice, notice_id)
+def list_notice_versions(db, workspace_id, notice_id):
+    notice = db.scalar(select(ProcurementNotice.id).where(ProcurementNotice.id == notice_id, ProcurementNotice.workspace_id == workspace_id))
     if notice is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notice not found")
-    versions = db.scalars(select(ProcurementNoticeVersion).where(ProcurementNoticeVersion.notice_id == notice_id).order_by(ProcurementNoticeVersion.created_at.desc(), ProcurementNoticeVersion.id.desc())).all()
+    versions = db.scalars(select(ProcurementNoticeVersion).where(ProcurementNoticeVersion.workspace_id == workspace_id, ProcurementNoticeVersion.notice_id == notice_id).order_by(ProcurementNoticeVersion.created_at.desc(), ProcurementNoticeVersion.id.desc())).all()
     return NoticeVersionListResponse(items=[_version_read(version) for version in versions], total=len(versions))
 
 
-def get_notice_history(db, notice_id):
-    notice = db.get(ProcurementNotice, notice_id)
+def get_notice_history(db, workspace_id, notice_id):
+    notice = db.scalar(select(ProcurementNotice).where(ProcurementNotice.id == notice_id, ProcurementNotice.workspace_id == workspace_id))
     if notice is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notice not found")
-    versions = db.scalars(select(ProcurementNoticeVersion).where(ProcurementNoticeVersion.notice_id == notice_id).order_by(ProcurementNoticeVersion.created_at.asc(), ProcurementNoticeVersion.id.asc())).all()
-    events = db.scalars(select(ProcurementNoticeEvent).where(ProcurementNoticeEvent.notice_id == notice_id).order_by(ProcurementNoticeEvent.created_at.asc(), ProcurementNoticeEvent.id.asc())).all()
+    versions = db.scalars(select(ProcurementNoticeVersion).where(ProcurementNoticeVersion.workspace_id == workspace_id, ProcurementNoticeVersion.notice_id == notice_id).order_by(ProcurementNoticeVersion.created_at.asc(), ProcurementNoticeVersion.id.asc())).all()
+    events = db.scalars(select(ProcurementNoticeEvent).where(ProcurementNoticeEvent.workspace_id == workspace_id, ProcurementNoticeEvent.notice_id == notice_id).order_by(ProcurementNoticeEvent.created_at.asc(), ProcurementNoticeEvent.id.asc())).all()
     return NoticeHistoryResponse(notice_id=notice_id, versions=[_version_read(version) for version in versions], events=[_event_read(event, notice.title) for event in events], last_changed_at=notice.last_changed_at)
 
 
-def list_notice_events(db, notice_id, *, page, page_size):
-    notice = db.get(ProcurementNotice, notice_id)
+def list_notice_events(db, workspace_id, notice_id, *, page, page_size):
+    notice = db.scalar(select(ProcurementNotice).where(ProcurementNotice.id == notice_id, ProcurementNotice.workspace_id == workspace_id))
     if notice is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notice not found")
-    conditions = [ProcurementNoticeEvent.notice_id == notice_id]
+    conditions = [ProcurementNoticeEvent.workspace_id == workspace_id, ProcurementNoticeEvent.notice_id == notice_id]
     total = db.scalar(select(func.count()).select_from(ProcurementNoticeEvent).where(*conditions)) or 0
     events = db.scalars(select(ProcurementNoticeEvent).where(*conditions).order_by(ProcurementNoticeEvent.created_at.desc(), ProcurementNoticeEvent.id.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     return NoticeEventListResponse(items=[_event_read(event, notice.title) for event in events], **_page_meta(total, page, page_size))
 
 
-def list_timeline(db, *, page, page_size, event_type=None, notice_id=None, organization_id=None, occurred_after=None, occurred_before=None):
-    conditions = []
+def list_timeline(db, workspace_id, *, page, page_size, event_type=None, notice_id=None, organization_id=None, occurred_after=None, occurred_before=None):
+    conditions = [ProcurementNoticeEvent.workspace_id == workspace_id]
     if event_type is not None:
         conditions.append(ProcurementNoticeEvent.event_type == event_type)
     if notice_id is not None:
         conditions.append(ProcurementNoticeEvent.notice_id == notice_id)
     if organization_id is not None:
-        conditions.append(select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.notice_id == ProcurementNoticeEvent.notice_id, ProcurementNoticeOrganization.organization_id == organization_id).correlate(ProcurementNoticeEvent).exists())
+        conditions.append(select(ProcurementNoticeOrganization.id).where(ProcurementNoticeOrganization.workspace_id == workspace_id, ProcurementNoticeOrganization.notice_id == ProcurementNoticeEvent.notice_id, ProcurementNoticeOrganization.organization_id == organization_id).correlate(ProcurementNoticeEvent).exists())
     if occurred_after is not None:
         conditions.append(ProcurementNoticeEvent.created_at >= _as_utc(occurred_after))
     if occurred_before is not None:
@@ -1433,7 +1492,7 @@ def list_timeline(db, *, page, page_size, event_type=None, notice_id=None, organ
     rows = db.execute(
         select(ProcurementNoticeEvent, ProcurementNotice.title)
         .join(ProcurementNotice, ProcurementNotice.id == ProcurementNoticeEvent.notice_id)
-        .where(*conditions)
+        .where(*conditions, ProcurementNotice.workspace_id == workspace_id)
         .order_by(ProcurementNoticeEvent.created_at.desc(), ProcurementNoticeEvent.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -1441,7 +1500,7 @@ def list_timeline(db, *, page, page_size, event_type=None, notice_id=None, organ
     return NoticeEventListResponse(items=[_event_read(event, title) for event, title in rows], **_page_meta(total, page, page_size))
 
 
-def get_monitoring_summary(db, *, now=None):
+def get_monitoring_summary(db, workspace_id, *, now=None):
     settings = get_settings()
     current = _as_utc(now) if now is not None else datetime.now(timezone.utc)
     new_days = max(1, int(settings.procurement_new_window_days))
@@ -1451,16 +1510,16 @@ def get_monitoring_summary(db, *, now=None):
     closed_since = current - timedelta(days=closed_days)
     closing_until = current + timedelta(days=closing_days)
 
-    total = db.scalar(select(func.count()).select_from(ProcurementNotice)) or 0
-    status_rows = db.execute(select(ProcurementNotice.notice_status, func.count()).group_by(ProcurementNotice.notice_status)).all()
+    total = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.workspace_id == workspace_id)) or 0
+    status_rows = db.execute(select(ProcurementNotice.notice_status, func.count()).where(ProcurementNotice.workspace_id == workspace_id).group_by(ProcurementNotice.notice_status)).all()
     status_counts = {notice_status: count for notice_status, count in status_rows}
 
-    new_notices = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.first_seen_at >= new_since)) or 0
-    updated_notices = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.last_changed_at.is_not(None), ProcurementNotice.last_changed_at >= new_since)) or 0
-    closing_soon = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.notice_status == ProcurementNoticeStatus.OPEN, ProcurementNotice.submission_deadline.is_not(None), ProcurementNotice.submission_deadline >= current, ProcurementNotice.submission_deadline <= closing_until)) or 0
-    recently_closed = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.notice_status == ProcurementNoticeStatus.CLOSED, func.coalesce(ProcurementNotice.last_changed_at, ProcurementNotice.last_seen_at, ProcurementNotice.first_seen_at) >= closed_since)) or 0
-    pending_matches = db.scalar(select(func.count()).select_from(ProcurementNoticeOrganization).where(ProcurementNoticeOrganization.match_status == MatchStatus.PROPOSED)) or 0
-    missing_url = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.source_url.is_(None))) or 0
+    new_notices = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.workspace_id == workspace_id, ProcurementNotice.first_seen_at >= new_since)) or 0
+    updated_notices = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.workspace_id == workspace_id, ProcurementNotice.last_changed_at.is_not(None), ProcurementNotice.last_changed_at >= new_since)) or 0
+    closing_soon = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.workspace_id == workspace_id, ProcurementNotice.notice_status == ProcurementNoticeStatus.OPEN, ProcurementNotice.submission_deadline.is_not(None), ProcurementNotice.submission_deadline >= current, ProcurementNotice.submission_deadline <= closing_until)) or 0
+    recently_closed = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.workspace_id == workspace_id, ProcurementNotice.notice_status == ProcurementNoticeStatus.CLOSED, func.coalesce(ProcurementNotice.last_changed_at, ProcurementNotice.last_seen_at, ProcurementNotice.first_seen_at) >= closed_since)) or 0
+    pending_matches = db.scalar(select(func.count()).select_from(ProcurementNoticeOrganization).where(ProcurementNoticeOrganization.workspace_id == workspace_id, ProcurementNoticeOrganization.match_status == MatchStatus.PROPOSED)) or 0
+    missing_url = db.scalar(select(func.count()).select_from(ProcurementNotice).where(ProcurementNotice.workspace_id == workspace_id, ProcurementNotice.source_url.is_(None))) or 0
 
     return MonitoringSummary(
         total_notices=int(total),
@@ -1482,8 +1541,8 @@ def get_monitoring_summary(db, *, now=None):
     )
 
 
-def review_match(db, notice_id, link_id, payload, *, actor: User | None = None):
-    link = db.scalars(select(ProcurementNoticeOrganization).where(ProcurementNoticeOrganization.id == link_id, ProcurementNoticeOrganization.notice_id == notice_id).with_for_update()).first()
+def review_match(db, workspace_id, notice_id, link_id, payload, *, actor: User):
+    link = db.scalars(select(ProcurementNoticeOrganization).where(ProcurementNoticeOrganization.workspace_id == workspace_id, ProcurementNoticeOrganization.id == link_id, ProcurementNoticeOrganization.notice_id == notice_id).with_for_update()).first()
     if link is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization link not found")
     if link.match_status != MatchStatus.PROPOSED:
@@ -1494,15 +1553,16 @@ def review_match(db, notice_id, link_id, payload, *, actor: User | None = None):
     decision = payload.decision
     new_status = MatchStatus.CONFIRMED if decision == MatchDecision.CONFIRM else MatchStatus.REJECTED
 
-    review = ProcurementNoticeMatchReview(link_id=link.id, reviewer_id=reviewer.id, decision=decision, review_notes=payload.review_notes, created_at=now)
+    review = ProcurementNoticeMatchReview(workspace_id=workspace_id, link_id=link.id, reviewer_id=reviewer.id, decision=decision, review_notes=payload.review_notes, created_at=now)
     db.add(review)
     link.match_status = new_status
     link.reviewed_at = now
 
-    organization = db.get(Organization, link.organization_id)
+    organization = db.scalar(select(Organization).where(Organization.id == link.organization_id, Organization.workspace_id == workspace_id))
     organization_name = organization.canonical_name if organization is not None else str(link.organization_id)
     verb = "confirmed" if decision == MatchDecision.CONFIRM else "rejected"
     db.add(ProcurementNoticeEvent(
+        workspace_id=workspace_id,
         notice_id=link.notice_id,
         version_id=None,
         event_type=NoticeEventType.MATCH_REVIEWED,
@@ -1527,6 +1587,7 @@ def review_match(db, notice_id, link_id, payload, *, actor: User | None = None):
             "review_notes": payload.review_notes,
             "match_score": float(link.match_score) if link.match_score is not None else None,
         },
+        workspace_id=workspace_id,
         actor_user_id=reviewer.id,
     )
 
@@ -1545,7 +1606,7 @@ def review_match(db, notice_id, link_id, payload, *, actor: User | None = None):
     refreshed = db.scalars(
         select(ProcurementNoticeOrganization)
         .options(joinedload(ProcurementNoticeOrganization.organization), selectinload(ProcurementNoticeOrganization.reviews).joinedload(ProcurementNoticeMatchReview.reviewer))
-        .where(ProcurementNoticeOrganization.id == link_id)
+        .where(ProcurementNoticeOrganization.id == link_id, ProcurementNoticeOrganization.workspace_id == workspace_id)
     ).unique().first()
     assert refreshed is not None
     return MatchReviewResponse(
@@ -1562,8 +1623,8 @@ def review_match(db, notice_id, link_id, payload, *, actor: User | None = None):
     )
 
 
-def list_import_jobs(db, *, page, page_size, job_status=None, source_name=None):
-    conditions = []
+def list_import_jobs(db, workspace_id, *, page, page_size, job_status=None, source_name=None):
+    conditions = [ProcurementImportJob.workspace_id == workspace_id]
     if job_status is not None:
         conditions.append(ProcurementImportJob.status == job_status)
     if source_name and source_name.strip():
@@ -1577,17 +1638,17 @@ def _job_issues(job):
     return [ImportIssue(row_number=error.row_number, severity=error.severity, field=error.field, message=error.message, raw_value=error.raw_value) for error in job.errors]
 
 
-def get_import_job(db, job_id):
-    job = db.scalars(select(ProcurementImportJob).options(selectinload(ProcurementImportJob.errors)).where(ProcurementImportJob.id == job_id)).first()
+def get_import_job(db, workspace_id, job_id):
+    job = db.scalars(select(ProcurementImportJob).options(selectinload(ProcurementImportJob.errors)).where(ProcurementImportJob.id == job_id, ProcurementImportJob.workspace_id == workspace_id)).first()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import job not found")
     return ImportJobDetail(**_job_read(job).model_dump(), errors=_job_issues(job))
 
 
-def list_import_errors(db, job_id, *, severity=None):
-    if db.get(ProcurementImportJob, job_id) is None:
+def list_import_errors(db, workspace_id, job_id, *, severity=None):
+    if db.scalar(select(ProcurementImportJob.id).where(ProcurementImportJob.id == job_id, ProcurementImportJob.workspace_id == workspace_id)) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import job not found")
-    conditions = [ProcurementImportError.job_id == job_id]
+    conditions = [ProcurementImportError.workspace_id == workspace_id, ProcurementImportError.job_id == job_id]
     if severity is not None:
         conditions.append(ProcurementImportError.severity == severity)
     errors = db.scalars(select(ProcurementImportError).where(*conditions).order_by(ProcurementImportError.row_number.asc(), ProcurementImportError.id.asc())).all()

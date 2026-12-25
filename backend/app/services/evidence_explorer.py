@@ -143,13 +143,14 @@ def split_evidence_id(evidence_id: str) -> tuple[str, uuid.UUID]:
     return kind, _uuid_from_ref(raw)
 
 
-def _discrepancy_links(db: Session) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+def _discrepancy_links(db: Session, workspace_id: uuid.UUID) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
     rows = db.execute(
         select(DiscrepancyEvidence.source_record_id, DiscrepancyEvidence.notice_version_id).where(
+            DiscrepancyEvidence.workspace_id == workspace_id,
             or_(
                 DiscrepancyEvidence.source_record_id.is_not(None),
                 DiscrepancyEvidence.notice_version_id.is_not(None),
-            )
+            ),
         )
     ).all()
     record_ids = {row[0] for row in rows if row[0] is not None}
@@ -157,10 +158,13 @@ def _discrepancy_links(db: Session) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
     return record_ids, version_ids
 
 
-def _discrepancy_counts(db: Session) -> dict[str, int]:
+def _discrepancy_counts(db: Session, workspace_id: uuid.UUID) -> dict[str, int]:
     rows = db.execute(
         select(DiscrepancyEvidence.source_record_id, func.count(DiscrepancyEvidence.id))
-        .where(DiscrepancyEvidence.source_record_id.is_not(None))
+        .where(
+            DiscrepancyEvidence.workspace_id == workspace_id,
+            DiscrepancyEvidence.source_record_id.is_not(None),
+        )
         .group_by(DiscrepancyEvidence.source_record_id)
     ).all()
     return {str(row[0]): int(row[1]) for row in rows}
@@ -434,9 +438,9 @@ def _matches_query(
     return all(token in haystack for token in query.casefold().split())
 
 
-def collect_items(db: Session) -> list[EvidenceItem]:
-    linked_records, linked_versions = _discrepancy_links(db)
-    counts = _discrepancy_counts(db)
+def collect_items(db: Session, workspace_id: uuid.UUID) -> list[EvidenceItem]:
+    linked_records, linked_versions = _discrepancy_links(db, workspace_id)
+    counts = _discrepancy_counts(db, workspace_id)
     items: list[EvidenceItem] = []
 
     records = db.scalars(
@@ -445,13 +449,17 @@ def collect_items(db: Session) -> list[EvidenceItem]:
             joinedload(SourceRecord.organization),
             joinedload(SourceRecord.source_document),
         )
+        .where(SourceRecord.workspace_id == workspace_id)
         .order_by(SourceRecord.created_at.desc())
         .limit(MAX_ROWS_PER_TYPE)
     ).unique().all()
     items.extend(_record_item(record, linked_records, linked_versions, counts) for record in records)
 
     documents = db.scalars(
-        select(SourceDocument).order_by(SourceDocument.created_at.desc()).limit(MAX_ROWS_PER_TYPE)
+        select(SourceDocument)
+        .where(SourceDocument.workspace_id == workspace_id)
+        .order_by(SourceDocument.created_at.desc())
+        .limit(MAX_ROWS_PER_TYPE)
     ).all()
     document_records: dict[uuid.UUID, SourceRecord] = {}
     for record in records:
@@ -459,7 +467,12 @@ def collect_items(db: Session) -> list[EvidenceItem]:
             document_records[record.source_document_id] = record
     notices_by_document: dict[uuid.UUID, ProcurementNotice] = {}
     for notice in db.scalars(
-        select(ProcurementNotice).where(ProcurementNotice.source_document_id.is_not(None)).limit(MAX_ROWS_PER_TYPE)
+        select(ProcurementNotice)
+        .where(
+            ProcurementNotice.workspace_id == workspace_id,
+            ProcurementNotice.source_document_id.is_not(None),
+        )
+        .limit(MAX_ROWS_PER_TYPE)
     ).all():
         if notice.source_document_id is not None:
             notices_by_document[notice.source_document_id] = notice
@@ -479,6 +492,7 @@ def collect_items(db: Session) -> list[EvidenceItem]:
             joinedload(OrganizationAlias.organization),
             joinedload(OrganizationAlias.source_document),
         )
+        .where(OrganizationAlias.workspace_id == workspace_id)
         .order_by(OrganizationAlias.created_at.desc())
         .limit(MAX_ROWS_PER_TYPE)
     ).unique().all()
@@ -492,6 +506,7 @@ def collect_items(db: Session) -> list[EvidenceItem]:
             joinedload(RelationshipEvidence.relationship).joinedload(Relationship.source_organization),
             joinedload(RelationshipEvidence.relationship).joinedload(Relationship.target_organization),
         )
+        .where(RelationshipEvidence.workspace_id == workspace_id)
         .order_by(RelationshipEvidence.created_at.desc())
         .limit(MAX_ROWS_PER_TYPE)
     ).unique().all()
@@ -506,6 +521,7 @@ def collect_items(db: Session) -> list[EvidenceItem]:
             joinedload(ProcurementNoticeVersion.notice).joinedload(ProcurementNotice.source_document),
             joinedload(ProcurementNoticeVersion.source_document),
         )
+        .where(ProcurementNoticeVersion.workspace_id == workspace_id)
         .order_by(ProcurementNoticeVersion.created_at.desc())
         .limit(MAX_ROWS_PER_TYPE)
     ).unique().all()
@@ -516,6 +532,7 @@ def collect_items(db: Session) -> list[EvidenceItem]:
         .options(
             joinedload(ProcurementNoticeEvent.notice).joinedload(ProcurementNotice.source_document),
         )
+        .where(ProcurementNoticeEvent.workspace_id == workspace_id)
         .order_by(ProcurementNoticeEvent.created_at.desc())
         .limit(MAX_ROWS_PER_TYPE)
     ).unique().all()
@@ -528,6 +545,7 @@ def collect_items(db: Session) -> list[EvidenceItem]:
             joinedload(DiscrepancyRecord.notice),
             selectinload(DiscrepancyRecord.evidence),
         )
+        .where(DiscrepancyRecord.workspace_id == workspace_id)
         .order_by(DiscrepancyRecord.last_detected_at.desc())
         .limit(MAX_ROWS_PER_TYPE)
     ).unique().all()
@@ -590,6 +608,7 @@ def _apply_filters(
 def list_evidence(
     db: Session,
     *,
+    workspace_id: uuid.UUID,
     page: int,
     page_size: int,
     q: str | None = None,
@@ -602,7 +621,7 @@ def list_evidence(
     has_discrepancy: bool | None = None,
 ) -> EvidenceListResponse:
     items = _apply_filters(
-        collect_items(db),
+        collect_items(db, workspace_id),
         q=q,
         evidence_type=evidence_type,
         source_type=source_type,
@@ -618,36 +637,51 @@ def list_evidence(
     return EvidenceListResponse(items=selected, **_page_meta(total, page, page_size))
 
 
-def _find_item(db: Session, kind: str, item_id: uuid.UUID) -> EvidenceItem:
-    linked_records, linked_versions = _discrepancy_links(db)
-    counts = _discrepancy_counts(db)
+def _find_item(db: Session, workspace_id: uuid.UUID, kind: str, item_id: uuid.UUID) -> EvidenceItem:
+    linked_records, linked_versions = _discrepancy_links(db, workspace_id)
+    counts = _discrepancy_counts(db, workspace_id)
 
     if kind == "source_record":
         record = db.scalars(
             select(SourceRecord)
             .options(joinedload(SourceRecord.organization), joinedload(SourceRecord.source_document))
-            .where(SourceRecord.id == item_id)
+            .where(SourceRecord.id == item_id, SourceRecord.workspace_id == workspace_id)
         ).unique().first()
         if record is not None:
             return _record_item(record, linked_records, linked_versions, counts)
     elif kind == "source_document":
-        document = db.get(SourceDocument, item_id)
+        document = db.scalar(
+            select(SourceDocument).where(
+                SourceDocument.id == item_id, SourceDocument.workspace_id == workspace_id
+            )
+        )
         if document is not None:
             record = db.scalars(
                 select(SourceRecord)
                 .options(joinedload(SourceRecord.organization))
-                .where(SourceRecord.source_document_id == item_id)
+                .where(
+                    SourceRecord.source_document_id == item_id,
+                    SourceRecord.workspace_id == workspace_id,
+                )
                 .limit(1)
             ).first()
             notice = db.scalar(
-                select(ProcurementNotice).where(ProcurementNotice.source_document_id == item_id).limit(1)
+                select(ProcurementNotice)
+                .where(
+                    ProcurementNotice.source_document_id == item_id,
+                    ProcurementNotice.workspace_id == workspace_id,
+                )
+                .limit(1)
             )
             return _document_item(document, record.organization if record else None, notice)
     elif kind == "organization_alias":
         alias = db.scalars(
             select(OrganizationAlias)
             .options(joinedload(OrganizationAlias.organization), joinedload(OrganizationAlias.source_document))
-            .where(OrganizationAlias.id == item_id)
+            .where(
+                OrganizationAlias.id == item_id,
+                OrganizationAlias.workspace_id == workspace_id,
+            )
         ).unique().first()
         if alias is not None:
             return _alias_item(alias, linked_records)
@@ -660,7 +694,10 @@ def _find_item(db: Session, kind: str, item_id: uuid.UUID) -> EvidenceItem:
                 joinedload(RelationshipEvidence.relationship).joinedload(Relationship.source_organization),
                 joinedload(RelationshipEvidence.relationship).joinedload(Relationship.target_organization),
             )
-            .where(RelationshipEvidence.id == item_id)
+            .where(
+                RelationshipEvidence.id == item_id,
+                RelationshipEvidence.workspace_id == workspace_id,
+            )
         ).unique().first()
         if evidence is not None:
             return _relationship_evidence_item(evidence, linked_records, counts)
@@ -671,7 +708,10 @@ def _find_item(db: Session, kind: str, item_id: uuid.UUID) -> EvidenceItem:
                 joinedload(ProcurementNoticeVersion.notice).joinedload(ProcurementNotice.source_document),
                 joinedload(ProcurementNoticeVersion.source_document),
             )
-            .where(ProcurementNoticeVersion.id == item_id)
+            .where(
+                ProcurementNoticeVersion.id == item_id,
+                ProcurementNoticeVersion.workspace_id == workspace_id,
+            )
         ).unique().first()
         if version is not None:
             return _version_item(version, linked_versions)
@@ -679,7 +719,10 @@ def _find_item(db: Session, kind: str, item_id: uuid.UUID) -> EvidenceItem:
         event = db.scalars(
             select(ProcurementNoticeEvent)
             .options(joinedload(ProcurementNoticeEvent.notice).joinedload(ProcurementNotice.source_document))
-            .where(ProcurementNoticeEvent.id == item_id)
+            .where(
+                ProcurementNoticeEvent.id == item_id,
+                ProcurementNoticeEvent.workspace_id == workspace_id,
+            )
         ).unique().first()
         if event is not None:
             return _event_item(event)
@@ -691,7 +734,10 @@ def _find_item(db: Session, kind: str, item_id: uuid.UUID) -> EvidenceItem:
                 joinedload(DiscrepancyRecord.notice),
                 selectinload(DiscrepancyRecord.evidence),
             )
-            .where(DiscrepancyRecord.id == item_id)
+            .where(
+                DiscrepancyRecord.id == item_id,
+                DiscrepancyRecord.workspace_id == workspace_id,
+            )
         ).unique().first()
         if record is not None:
             return _discrepancy_item(record)
@@ -700,9 +746,12 @@ def _find_item(db: Session, kind: str, item_id: uuid.UUID) -> EvidenceItem:
 
 
 def _related_discrepancies(
-    db: Session, kind: str, item_id: uuid.UUID
+    db: Session, workspace_id: uuid.UUID, kind: str, item_id: uuid.UUID
 ) -> list[dict]:
-    conditions = []
+    conditions = [
+        DiscrepancyRecord.workspace_id == workspace_id,
+        DiscrepancyEvidence.workspace_id == workspace_id,
+    ]
     if kind == "source_record":
         conditions.append(DiscrepancyEvidence.source_record_id == item_id)
     elif kind == "notice_version":
@@ -728,24 +777,37 @@ def _related_discrepancies(
     ]
 
 
-def get_evidence(db: Session, evidence_id: str) -> EvidenceDetail:
+def get_evidence(db: Session, workspace_id: uuid.UUID, evidence_id: str) -> EvidenceDetail:
     kind, item_id = split_evidence_id(evidence_id)
-    item = _find_item(db, kind, item_id)
+    item = _find_item(db, workspace_id, kind, item_id)
 
     related: list[EvidenceItem] = []
     if item.organization is not None:
         related = list_evidence(
-            db, page=1, page_size=6, organization_id=item.organization.id
+            db,
+            workspace_id=workspace_id,
+            page=1,
+            page_size=6,
+            organization_id=item.organization.id,
         ).items
     elif item.notice is not None:
-        related = list_evidence(db, page=1, page_size=6, notice_id=item.notice.id).items
+        related = list_evidence(
+            db,
+            workspace_id=workspace_id,
+            page=1,
+            page_size=6,
+            notice_id=item.notice.id,
+        ).items
     related = [entry for entry in related if entry.id != item.id][:5]
 
     version_history: list[dict] = []
     if item.notice is not None and kind in ("notice_version", "notice_event", "source_document"):
         versions = db.scalars(
             select(ProcurementNoticeVersion)
-            .where(ProcurementNoticeVersion.notice_id == item.notice.id)
+            .where(
+                ProcurementNoticeVersion.notice_id == item.notice.id,
+                ProcurementNoticeVersion.workspace_id == workspace_id,
+            )
             .order_by(ProcurementNoticeVersion.created_at.desc())
             .limit(20)
         ).all()
@@ -765,7 +827,7 @@ def get_evidence(db: Session, evidence_id: str) -> EvidenceDetail:
     return EvidenceDetail(
         **item.model_dump(),
         related_evidence=related,
-        related_discrepancies=_related_discrepancies(db, kind, item_id),
+        related_discrepancies=_related_discrepancies(db, workspace_id, kind, item_id),
         version_history=version_history,
         original_content=original_content,
         content_available=content_available,
@@ -775,32 +837,35 @@ def get_evidence(db: Session, evidence_id: str) -> EvidenceDetail:
     )
 
 
-def get_summary(db: Session) -> EvidenceSummary:
-    rows = db.execute(
-        select(
-            func.count(SourceRecord.id),
+def get_summary(db: Session, workspace_id: uuid.UUID) -> EvidenceSummary:
+    def _count(model, *conditions) -> int:
+        return int(
+            db.scalar(
+                select(func.count()).select_from(model).where(model.workspace_id == workspace_id, *conditions)
+            )
+            or 0
         )
-    ).first()
+
     counts = EvidenceFixtureCounts(
-        source_records=int(rows[0] or 0) if rows else 0,
-        source_documents=int(db.scalar(select(func.count()).select_from(SourceDocument)) or 0),
-        organization_aliases=int(db.scalar(select(func.count()).select_from(OrganizationAlias)) or 0),
-        relationship_evidence=int(db.scalar(select(func.count()).select_from(RelationshipEvidence)) or 0),
-        notice_versions=int(db.scalar(select(func.count()).select_from(ProcurementNoticeVersion)) or 0),
-        notice_events=int(db.scalar(select(func.count()).select_from(ProcurementNoticeEvent)) or 0),
-        discrepancies=int(db.scalar(select(func.count()).select_from(DiscrepancyRecord)) or 0),
+        source_records=_count(SourceRecord),
+        source_documents=_count(SourceDocument),
+        organization_aliases=_count(OrganizationAlias),
+        relationship_evidence=_count(RelationshipEvidence),
+        notice_versions=_count(ProcurementNoticeVersion),
+        notice_events=_count(ProcurementNoticeEvent),
+        discrepancies=_count(DiscrepancyRecord),
     )
     total = sum(counts.model_dump().values())
     cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_WINDOW_DAYS)
-    linked_records, linked_versions = _discrepancy_links(db)
+    linked_records, linked_versions = _discrepancy_links(db, workspace_id)
     recent = (
-        int(db.scalar(select(func.count()).select_from(SourceRecord).where(SourceRecord.created_at >= cutoff)) or 0)
-        + int(db.scalar(select(func.count()).select_from(SourceDocument).where(SourceDocument.created_at >= cutoff)) or 0)
-        + int(db.scalar(select(func.count()).select_from(OrganizationAlias).where(OrganizationAlias.created_at >= cutoff)) or 0)
-        + int(db.scalar(select(func.count()).select_from(RelationshipEvidence).where(RelationshipEvidence.created_at >= cutoff)) or 0)
-        + int(db.scalar(select(func.count()).select_from(ProcurementNoticeVersion).where(ProcurementNoticeVersion.created_at >= cutoff)) or 0)
-        + int(db.scalar(select(func.count()).select_from(ProcurementNoticeEvent).where(ProcurementNoticeEvent.created_at >= cutoff)) or 0)
-        + int(db.scalar(select(func.count()).select_from(DiscrepancyRecord).where(DiscrepancyRecord.created_at >= cutoff)) or 0)
+        _count(SourceRecord, SourceRecord.created_at >= cutoff)
+        + _count(SourceDocument, SourceDocument.created_at >= cutoff)
+        + _count(OrganizationAlias, OrganizationAlias.created_at >= cutoff)
+        + _count(RelationshipEvidence, RelationshipEvidence.created_at >= cutoff)
+        + _count(ProcurementNoticeVersion, ProcurementNoticeVersion.created_at >= cutoff)
+        + _count(ProcurementNoticeEvent, ProcurementNoticeEvent.created_at >= cutoff)
+        + _count(DiscrepancyRecord, DiscrepancyRecord.created_at >= cutoff)
     )
     return EvidenceSummary(
         total_evidence=total,
@@ -812,6 +877,10 @@ def get_summary(db: Session) -> EvidenceSummary:
                 select(func.count())
                 .select_from(RelationshipEvidence)
                 .join(SourceRecord, SourceRecord.id == RelationshipEvidence.source_record_id)
+                .where(
+                    RelationshipEvidence.workspace_id == workspace_id,
+                    SourceRecord.workspace_id == workspace_id,
+                )
             )
             or 0
         ),

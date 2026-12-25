@@ -10,7 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
-    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
     Text,
@@ -21,7 +21,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship as orm_relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, WorkspaceOwnedMixin
 
 
 class RelationshipType(str, PyEnum):
@@ -57,20 +57,18 @@ def _string_enum(enum_cls: type[PyEnum], name: str, length: int = 30) -> Enum:
     )
 
 
-class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """A claimed link between two organizations. Status starts as proposed."""
 
     __tablename__ = "relationships"
 
     source_organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     target_organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -100,11 +98,25 @@ class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_relationships_id_workspace"),
         UniqueConstraint(
+            "workspace_id",
             "source_organization_id",
             "target_organization_id",
             "relationship_type",
             name="uq_relationships_source_target_type",
+        ),
+        ForeignKeyConstraint(
+            ["source_organization_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_relationships_source_org_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["target_organization_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_relationships_target_org_workspace",
         ),
         CheckConstraint(
             "source_organization_id <> target_organization_id",
@@ -117,29 +129,42 @@ class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint("btrim(description) <> ''", name="ck_relationships_description_not_blank"),
         Index("ix_relationships_status_type", "status", "relationship_type"),
+        Index(
+            "ix_relationships_workspace_status_type",
+            "workspace_id",
+            "status",
+            "relationship_type",
+        ),
+        Index(
+            "ix_relationships_workspace_source",
+            "workspace_id",
+            "source_organization_id",
+        ),
+        Index(
+            "ix_relationships_workspace_target",
+            "workspace_id",
+            "target_organization_id",
+        ),
     )
 
 
-class RelationshipEvidence(UUIDPrimaryKeyMixin, Base):
+class RelationshipEvidence(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """A source-backed excerpt and claim supporting one relationship."""
 
     __tablename__ = "relationship_evidence"
 
     relationship_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("relationships.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     source_record_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_records.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_documents.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -159,6 +184,24 @@ class RelationshipEvidence(UUIDPrimaryKeyMixin, Base):
     source_document = orm_relationship("SourceDocument")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["relationship_id", "workspace_id"],
+            ["relationships.id", "relationships.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_relationship_evidence_relationship_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_record_id", "workspace_id"],
+            ["source_records.id", "source_records.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_relationship_evidence_record_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "workspace_id"],
+            ["source_documents.id", "source_documents.workspace_id"],
+            ondelete="SET NULL (source_document_id)",
+            name="fk_relationship_evidence_document_workspace",
+        ),
         UniqueConstraint(
             "relationship_id",
             "source_record_id",
@@ -177,23 +220,27 @@ class RelationshipEvidence(UUIDPrimaryKeyMixin, Base):
             name="ck_relationship_evidence_source_url_scheme",
         ),
         Index("ix_relationship_evidence_relationship_created", "relationship_id", "created_at"),
+        Index(
+            "ix_relationship_evidence_workspace_relationship_created",
+            "workspace_id",
+            "relationship_id",
+            "created_at",
+        ),
     )
 
 
-class RelationshipReview(UUIDPrimaryKeyMixin, Base):
+class RelationshipReview(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """Append-only reviewer action on a relationship."""
 
     __tablename__ = "relationship_reviews"
 
     relationship_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("relationships.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     reviewer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -213,9 +260,27 @@ class RelationshipReview(UUIDPrimaryKeyMixin, Base):
     reviewer = orm_relationship("User")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["relationship_id", "workspace_id"],
+            ["relationships.id", "relationships.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_relationship_reviews_relationship_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["reviewer_id"],
+            ["users.id"],
+            ondelete="RESTRICT",
+            name="relationship_reviews_reviewer_id_fkey",
+        ),
         CheckConstraint(
             "review_notes IS NULL OR btrim(review_notes) <> ''",
             name="ck_relationship_reviews_notes_not_blank",
         ),
         Index("ix_relationship_reviews_relationship_created", "relationship_id", "created_at"),
+        Index(
+            "ix_relationship_reviews_workspace_relationship_created",
+            "workspace_id",
+            "relationship_id",
+            "created_at",
+        ),
     )

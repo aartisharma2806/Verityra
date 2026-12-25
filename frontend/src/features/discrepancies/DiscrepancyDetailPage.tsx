@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 import { ErrorState, Skeleton } from '../../components/ui/States';
 import { dialogContentClass, overlayClass } from '../../components/ui/overlays';
+import { useWorkspace } from '../../app/workspace';
 import { formatIsoDateTime } from '../../lib/format';
 import { isSafeHttpUrl } from '../organizations/labels';
 import { useApiQuery } from '../organizations/hooks';
@@ -89,6 +90,7 @@ function ValueCard({ side, evidence }: { side: 'a' | 'b'; evidence: DiscrepancyD
 }
 
 export function DiscrepancyDetailPage() {
+  const { canReview } = useWorkspace();
   const { discrepancyId } = useParams();
   const id = discrepancyId ?? '';
   const query = useApiQuery<DiscrepancyDetail>((signal) => getDiscrepancy(id, signal), [id]);
@@ -193,19 +195,25 @@ export function DiscrepancyDetailPage() {
           <Card>
             <CardHeader title="Review actions" description="Every action is recorded in the review history" />
             <CardContent>
-              <label className="block">
-                <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">Reviewer notes</span>
-                <textarea
-                  value={notes}
-                  onChange={(event) => setNotes(event.target.value)}
-                  rows={3}
-                  maxLength={4000}
-                  placeholder="Add the reason for your decision. Notes are stored with the action."
-                  className="w-full rounded-control border border-line bg-surface px-3 py-2 text-[13px] text-ink placeholder:text-muted focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                />
-              </label>
+              {canReview ? (
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">Reviewer notes</span>
+                  <textarea
+                    value={notes}
+                    onChange={(event) => setNotes(event.target.value)}
+                    rows={3}
+                    maxLength={4000}
+                    placeholder="Add the reason for your decision. Notes are stored with the action."
+                    className="w-full rounded-control border border-line bg-surface px-3 py-2 text-[13px] text-ink placeholder:text-muted focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  />
+                </label>
+              ) : (
+                <p className="text-[12px] leading-5 text-muted">
+                  Review decisions require the Reviewer or Admin role. You can still read the comparison and history.
+                </p>
+              )}
 
-              {finding.superseded_by ? null : (
+              {!canReview || finding.superseded_by ? null : (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {CONSEQUENTIAL.filter((action) => finding.allowed_actions.includes(action)).map((action) => (
                     <Button
@@ -233,7 +241,7 @@ export function DiscrepancyDetailPage() {
                 </div>
               )}
               <p className="mt-3 text-[11px] leading-5 text-muted">
-                Actions are recorded under your signed-in account. Reviewer roles arrive in a later milestone.
+                Actions are recorded under your signed-in account and require the Reviewer or Admin role.
               </p>
             </CardContent>
           </Card>

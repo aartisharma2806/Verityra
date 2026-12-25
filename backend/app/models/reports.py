@@ -10,7 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
-    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -23,7 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, WorkspaceOwnedMixin
 
 
 class ReportStatus(str, PyEnum):
@@ -50,7 +50,7 @@ def _string_enum(enum_cls: type[PyEnum], name: str, length: int = 30) -> Enum:
     )
 
 
-class ResearchReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class ResearchReport(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """An analyst-authored report. Text stays separate from source facts."""
 
     __tablename__ = "research_reports"
@@ -68,7 +68,6 @@ class ResearchReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -81,12 +80,26 @@ class ResearchReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_research_reports_id_workspace"),
+        ForeignKeyConstraint(
+            ["created_by_id"],
+            ["users.id"],
+            ondelete="SET NULL",
+            name="research_reports_created_by_id_fkey",
+        ),
         CheckConstraint("btrim(title) <> ''", name="ck_research_reports_title_not_blank"),
         Index("ix_research_reports_status_updated", "status", "updated_at"),
+        Index(
+            "ix_research_reports_workspace_status_updated",
+            "workspace_id",
+            "status",
+            "updated_at",
+        ),
+        Index("ix_research_reports_workspace_title", "workspace_id", "title"),
     )
 
 
-class ResearchReportItem(UUIDPrimaryKeyMixin, Base):
+class ResearchReportItem(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """A selected organization, notice, evidence item or discrepancy.
 
     ``snapshot`` keeps the label and key facts as they were when the analyst
@@ -97,7 +110,6 @@ class ResearchReportItem(UUIDPrimaryKeyMixin, Base):
 
     report_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("research_reports.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -119,12 +131,24 @@ class ResearchReportItem(UUIDPrimaryKeyMixin, Base):
     report: Mapped[ResearchReport] = relationship(back_populates="items")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["report_id", "workspace_id"],
+            ["research_reports.id", "research_reports.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_research_report_items_report_workspace",
+        ),
         UniqueConstraint(
             "report_id", "item_type", "item_ref", name="uq_report_items_type_ref"
         ),
         CheckConstraint("btrim(item_ref) <> ''", name="ck_report_items_ref_not_blank"),
         CheckConstraint("btrim(label) <> ''", name="ck_report_items_label_not_blank"),
         Index("ix_report_items_report_position", "report_id", "position"),
+        Index(
+            "ix_research_report_items_workspace_report_position",
+            "workspace_id",
+            "report_id",
+            "position",
+        ),
     )
 
 

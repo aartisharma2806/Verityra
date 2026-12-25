@@ -15,7 +15,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
-    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -28,7 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, WorkspaceOwnedMixin
 
 
 class DiscrepancyCategory(str, PyEnum):
@@ -80,7 +80,7 @@ def _string_enum(enum_cls: type[PyEnum], name: str, length: int = 40) -> Enum:
     )
 
 
-class DiscrepancyRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class DiscrepancyRecord(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """One explainable finding for an organization or a procurement notice.
 
     ``match_key`` is stable for the affected entity and field. ``fingerprint``
@@ -103,13 +103,11 @@ class DiscrepancyRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
     )
     notice_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_notices.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
     )
@@ -134,7 +132,7 @@ class DiscrepancyRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(40), nullable=False, default="rules_v1", server_default=text("'rules_v1'")
     )
     match_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     current_values: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     detection_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     first_detected_at: Mapped[datetime] = mapped_column(
@@ -145,7 +143,6 @@ class DiscrepancyRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     superseded_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("discrepancy_records.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -162,6 +159,26 @@ class DiscrepancyRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_discrepancy_records_id_workspace"),
+        UniqueConstraint("workspace_id", "fingerprint", name="uq_discrepancy_records_workspace_fingerprint"),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_discrepancy_records_organization_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["notice_id", "workspace_id"],
+            ["procurement_notices.id", "procurement_notices.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_discrepancy_records_notice_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["superseded_by_id", "workspace_id"],
+            ["discrepancy_records.id", "discrepancy_records.workspace_id"],
+            ondelete="SET NULL (superseded_by_id)",
+            name="fk_discrepancy_records_superseded_workspace",
+        ),
         CheckConstraint("btrim(summary) <> ''", name="ck_discrepancies_summary_not_blank"),
         CheckConstraint(
             "btrim(detection_reason) <> ''", name="ck_discrepancies_reason_not_blank"
@@ -175,36 +192,50 @@ class DiscrepancyRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_discrepancies_status_category", "status", "category"),
         Index("ix_discrepancies_entity_field", "entity_type", "field_name"),
         Index("ix_discrepancies_match_key_status", "match_key", "status"),
+        Index(
+            "ix_discrepancies_workspace_status_category",
+            "workspace_id",
+            "status",
+            "category",
+        ),
+        Index(
+            "ix_discrepancies_workspace_entity_field",
+            "workspace_id",
+            "entity_type",
+            "field_name",
+        ),
+        Index(
+            "ix_discrepancies_workspace_match_key_status",
+            "workspace_id",
+            "match_key",
+            "status",
+        ),
     )
 
 
-class DiscrepancyEvidence(UUIDPrimaryKeyMixin, Base):
+class DiscrepancyEvidence(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """One side of a comparison: a source record value or a notice version value."""
 
     __tablename__ = "discrepancy_evidence"
 
     discrepancy_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("discrepancy_records.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     side: Mapped[str] = mapped_column(String(10), nullable=False)
     source_record_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_records.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     notice_version_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("procurement_notice_versions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_documents.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -225,6 +256,30 @@ class DiscrepancyEvidence(UUIDPrimaryKeyMixin, Base):
     source_document = relationship("SourceDocument")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["discrepancy_id", "workspace_id"],
+            ["discrepancy_records.id", "discrepancy_records.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_discrepancy_evidence_discrepancy_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_record_id", "workspace_id"],
+            ["source_records.id", "source_records.workspace_id"],
+            ondelete="SET NULL (source_record_id)",
+            name="fk_discrepancy_evidence_record_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["notice_version_id", "workspace_id"],
+            ["procurement_notice_versions.id", "procurement_notice_versions.workspace_id"],
+            ondelete="SET NULL (notice_version_id)",
+            name="fk_discrepancy_evidence_version_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "workspace_id"],
+            ["source_documents.id", "source_documents.workspace_id"],
+            ondelete="SET NULL (source_document_id)",
+            name="fk_discrepancy_evidence_document_workspace",
+        ),
         UniqueConstraint(
             "discrepancy_id", "evidence_key", name="uq_discrepancy_evidence_key"
         ),
@@ -236,23 +291,27 @@ class DiscrepancyEvidence(UUIDPrimaryKeyMixin, Base):
             name="ck_discrepancy_evidence_url_scheme",
         ),
         Index("ix_discrepancy_evidence_discrepancy_side", "discrepancy_id", "side"),
+        Index(
+            "ix_discrepancy_evidence_workspace_discrepancy_side",
+            "workspace_id",
+            "discrepancy_id",
+            "side",
+        ),
     )
 
 
-class DiscrepancyReview(UUIDPrimaryKeyMixin, Base):
+class DiscrepancyReview(UUIDPrimaryKeyMixin, WorkspaceOwnedMixin, Base):
     """Append-only reviewer action on a discrepancy finding."""
 
     __tablename__ = "discrepancy_reviews"
 
     discrepancy_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("discrepancy_records.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     reviewer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -277,11 +336,29 @@ class DiscrepancyReview(UUIDPrimaryKeyMixin, Base):
     reviewer = relationship("User")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["discrepancy_id", "workspace_id"],
+            ["discrepancy_records.id", "discrepancy_records.workspace_id"],
+            ondelete="RESTRICT",
+            name="fk_discrepancy_reviews_discrepancy_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["reviewer_id"],
+            ["users.id"],
+            ondelete="RESTRICT",
+            name="discrepancy_reviews_reviewer_id_fkey",
+        ),
         CheckConstraint(
             "review_notes IS NULL OR btrim(review_notes) <> ''",
             name="ck_discrepancy_reviews_notes_not_blank",
         ),
         Index("ix_discrepancy_reviews_discrepancy_created", "discrepancy_id", "created_at"),
+        Index(
+            "ix_discrepancy_reviews_workspace_discrepancy_created",
+            "workspace_id",
+            "discrepancy_id",
+            "created_at",
+        ),
     )
 
 

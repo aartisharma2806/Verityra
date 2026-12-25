@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Inbox } from 'lucide-react';
 
+import { useWorkspace } from '../../app/workspace';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent, CardHeader } from '../../components/ui/Card';
@@ -17,6 +18,7 @@ function countDataRows(csvText: string): number {
 }
 
 export function ProcurementImportPage() {
+  const { canWriteData } = useWorkspace();
   const [sourceName, setSourceName] = useState('CSV source');
   const [fileName, setFileName] = useState<string | null>(null);
   const [csvText, setCsvText] = useState('');
@@ -163,14 +165,20 @@ export function ProcurementImportPage() {
             </label>
             {fileName ? <p className="text-[11.5px] text-muted">Loaded {fileName} ({countDataRows(csvText)} data rows)</p> : null}
             {error ? <p className="text-[12px] text-discrepancy" role="alert">{error}</p> : null}
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={handlePreview} disabled={busy || !csvText.trim()}>
-                Preview
-              </Button>
-              <Button size="sm" onClick={handleImport} disabled={busy || !csvText.trim()}>
-                Import
-              </Button>
-            </div>
+            {canWriteData ? (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={handlePreview} disabled={busy || !csvText.trim()}>
+                  Preview
+                </Button>
+                <Button size="sm" onClick={handleImport} disabled={busy || !csvText.trim()}>
+                  Import
+                </Button>
+              </div>
+            ) : (
+              <p className="text-[11.5px] leading-5 text-muted">
+                CSV preview and import require the Admin or Analyst role. You can still review import history below.
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>

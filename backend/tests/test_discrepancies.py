@@ -16,6 +16,7 @@ from app.models.discrepancy import (
 )
 from app.models.evidence import SourceRecord, SourceType
 from app.models.user import User
+from tests.conftest import organization_workspace_id
 
 BASE = "/api/v1/discrepancies"
 ORG_BASE = "/api/v1/organizations"
@@ -48,6 +49,7 @@ def _add_record(
     external_reference: str | None = None,
 ) -> SourceRecord:
     record = SourceRecord(
+        workspace_id=organization_workspace_id(db_session, organization_id),
         organization_id=uuid.UUID(organization_id),
         source_name=source_name,
         source_type=source_type,

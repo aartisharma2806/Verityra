@@ -29,7 +29,20 @@ import { RegisterPage } from '../features/auth/RegisterPage';
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
 import { ResetPasswordPage } from '../features/auth/ResetPasswordPage';
 import { VerifyEmailPage } from '../features/auth/VerifyEmailPage';
-import { WorkspaceProvider } from './workspace';
+import { WorkspaceProvider, useWorkspace } from './workspace';
+
+function WorkspaceShell() {
+  const { workspace, loading } = useWorkspace();
+  if (!workspace) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-muted">
+        {loading ? 'Loading your workspaces…' : 'Your account has no workspace membership yet.'}
+      </div>
+    );
+  }
+  // Remount the shell and every page on a workspace switch so no stale data remains.
+  return <AppShell key={workspace.id} />;
+}
 
 // Paths that render real pages instead of the planned-module preview.
 const IMPLEMENTED_PATHS = new Set([
@@ -63,7 +76,7 @@ export function App() {
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
               <Route element={<ProtectedRoute />}>
-                <Route element={<AppShell />}>
+                <Route element={<WorkspaceShell />}>
                   <Route index element={<Navigate to="/overview" replace />} />
               <Route path="/overview" element={<OverviewPage />} />
               <Route path="/organizations" element={<OrganizationSearchPage mode="directory" />} />

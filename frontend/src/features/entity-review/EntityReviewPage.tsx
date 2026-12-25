@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
+import { useWorkspace } from '../../app/workspace';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card, CardContent } from '../../components/ui/Card';
@@ -367,6 +368,7 @@ function CandidateDetailPanel({
   refreshKey: number;
   onDecide: (detail: CandidateDetail, decision: ReviewDecision) => void;
 }) {
+  const { canReview } = useWorkspace();
   const detail = useApiQuery<CandidateDetail>(
     (signal) => getCandidate(candidateId, signal),
     [candidateId, refreshKey],
@@ -533,7 +535,7 @@ function CandidateDetailPanel({
         className="rounded-card border border-line bg-canvas/60 px-3.5 py-3.5"
       >
         <h3 className="text-[13px] font-semibold text-ink">Reviewer decision</h3>
-        {data.allowed_actions.length > 0 ? (
+        {canReview && data.allowed_actions.length > 0 ? (
           <>
             <p className="mt-1 text-[12px] leading-5 text-muted">
               Your decision is recorded with your reviewer identity and time. Both organization records stay
@@ -570,9 +572,13 @@ function CandidateDetailPanel({
               ) : null}
             </div>
             <p className="mt-3 text-[11px] leading-4 text-muted">
-              Your decision is recorded under your signed-in account.
+              Your decision is recorded under your signed-in account and requires the Reviewer or Admin role.
             </p>
           </>
+        ) : data.allowed_actions.length > 0 ? (
+          <p className="mt-1 text-[12px] leading-5 text-muted">
+            Review decisions require the Reviewer or Admin role. You can still read the comparison, signals and history.
+          </p>
         ) : (
           <div className="mt-2 flex items-start gap-2.5">
             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-verified-soft text-verified">
@@ -642,6 +648,7 @@ function CandidateDetailPanel({
 }
 
 export function EntityReviewPage() {
+  const { canWriteData } = useWorkspace();
   const [searchParams, setSearchParams] = useSearchParams();
   const [refreshKey, setRefreshKey] = useState(0);
   const [message, setMessage] = useState<Message | null>(null);
@@ -797,14 +804,16 @@ export function EntityReviewPage() {
             by a human reviewer and never merge or delete records.
           </p>
         </div>
-        <Button size="md" onClick={handleGenerate} disabled={generating} className="w-full sm:w-auto">
-          {generating ? (
-            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          {generating ? 'Finding candidates…' : 'Find candidates'}
-        </Button>
+        {canWriteData ? (
+          <Button size="md" onClick={handleGenerate} disabled={generating} className="w-full sm:w-auto">
+            {generating ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            {generating ? 'Finding candidates…' : 'Find candidates'}
+          </Button>
+        ) : null}
       </div>
 
       <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
@@ -978,8 +987,8 @@ export function EntityReviewPage() {
               icon={GitCompareArrows}
               title="No candidates to review"
               description={emptyDescription}
-              actionLabel={hasFilters ? 'Clear filters' : generating ? undefined : 'Find candidates'}
-              onAction={hasFilters ? resetFilters : handleGenerate}
+              actionLabel={hasFilters ? 'Clear filters' : canWriteData && !generating ? 'Find candidates' : undefined}
+              onAction={hasFilters ? resetFilters : canWriteData ? handleGenerate : undefined}
             />
           ) : data ? (
             <>

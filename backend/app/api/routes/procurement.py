@@ -5,18 +5,20 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import Pagination, get_current_user, pagination_params
+from app.api.deps import Pagination, get_current_user, pagination_params, require_workspace_roles
 from app.core.database import get_db
+from app.models.organization import Organization
 from app.models.procurement import (
     ImportJobStatus,
     NoticeEventType,
     ProcurementNoticeStatus,
     ProcurementSourceType,
 )
-from app.models.user import User
+from app.models.user import User, WorkspaceRole
 from app.schemas.procurement import (
     CsvImportRequest,
     CsvPreviewRequest,
@@ -44,6 +46,8 @@ organization_router = APIRouter(prefix="/organizations", tags=["procurement"])
 DbSession = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 PaginationDep = Annotated[Pagination, Depends(pagination_params)]
+DataAccess = [Depends(require_workspace_roles(WorkspaceRole.ADMIN, WorkspaceRole.ANALYST))]
+ReviewAccess = [Depends(require_workspace_roles(WorkspaceRole.ADMIN, WorkspaceRole.REVIEWER))]
 
 
 @router.get("/sources", response_model=SourceCapabilityListResponse, summary="List source capabilities")
@@ -52,12 +56,13 @@ def list_sources() -> SourceCapabilityListResponse:
 
 
 @router.get("/monitoring/summary", response_model=MonitoringSummary, summary="Procurement monitoring summary")
-def monitoring_summary(db: DbSession) -> MonitoringSummary:
-    return service.get_monitoring_summary(db)
+def monitoring_summary(workspace_id: uuid.UUID, db: DbSession) -> MonitoringSummary:
+    return service.get_monitoring_summary(db, workspace_id)
 
 
 @router.get("/timeline", response_model=NoticeEventListResponse, summary="Global procurement timeline")
 def global_timeline(
+    workspace_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
     event_type: Annotated[NoticeEventType | None, Query()] = None,
@@ -72,6 +77,7 @@ def global_timeline(
     before = datetime.fromisoformat(occurred_before.replace("Z", "+00:00")) if occurred_before else None
     return service.list_timeline(
         db,
+        workspace_id,
         page=pagination.page,
         page_size=pagination.page_size,
         event_type=event_type,
@@ -82,13 +88,25 @@ def global_timeline(
     )
 
 
-@router.post("/notices", response_model=NoticeDetail, status_code=status.HTTP_201_CREATED, summary="Create a manual notice")
-def create_notice(payload: NoticeCreate, db: DbSession) -> NoticeDetail:
-    return service.create_notice(db, payload)
+@router.post(
+    "/notices",
+    response_model=NoticeDetail,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a manual notice",
+    dependencies=DataAccess,
+)
+def create_notice(
+    workspace_id: uuid.UUID,
+    payload: NoticeCreate,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> NoticeDetail:
+    return service.create_notice(db, workspace_id, payload, actor=current_user)
 
 
 @router.get("/notices", response_model=NoticeListResponse, summary="List procurement notices")
 def list_notices(
+    workspace_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
     q: Annotated[str | None, Query()] = None,
@@ -115,6 +133,7 @@ def list_notices(
     fsa = datetime.fromisoformat(first_seen_after.replace("Z", "+00:00")) if first_seen_after else None
     return service.list_notices(
         db,
+        workspace_id,
         page=pagination.page,
         page_size=pagination.page_size,
         q=q,
@@ -135,27 +154,34 @@ def list_notices(
 
 
 @router.get("/notices/{notice_id}", response_model=NoticeDetail, summary="Retrieve a notice")
-def get_notice(notice_id: uuid.UUID, db: DbSession) -> NoticeDetail:
-    return service.get_notice_detail(db, notice_id)
+def get_notice(workspace_id: uuid.UUID, notice_id: uuid.UUID, db: DbSession) -> NoticeDetail:
+    return service.get_notice_detail(db, workspace_id, notice_id)
 
 
 @router.get("/notices/{notice_id}/versions", response_model=NoticeVersionListResponse, summary="List source versions")
-def list_versions(notice_id: uuid.UUID, db: DbSession) -> NoticeVersionListResponse:
-    return service.list_notice_versions(db, notice_id)
+def list_versions(
+    workspace_id: uuid.UUID, notice_id: uuid.UUID, db: DbSession
+) -> NoticeVersionListResponse:
+    return service.list_notice_versions(db, workspace_id, notice_id)
 
 
 @router.get("/notices/{notice_id}/history", response_model=NoticeHistoryResponse, summary="Notice history")
-def notice_history(notice_id: uuid.UUID, db: DbSession) -> NoticeHistoryResponse:
-    return service.get_notice_history(db, notice_id)
+def notice_history(
+    workspace_id: uuid.UUID, notice_id: uuid.UUID, db: DbSession
+) -> NoticeHistoryResponse:
+    return service.get_notice_history(db, workspace_id, notice_id)
 
 
 @router.get("/notices/{notice_id}/events", response_model=NoticeEventListResponse, summary="List notice events")
 def list_notice_events(
+    workspace_id: uuid.UUID,
     notice_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
 ) -> NoticeEventListResponse:
-    return service.list_notice_events(db, notice_id, page=pagination.page, page_size=pagination.page_size)
+    return service.list_notice_events(
+        db, workspace_id, notice_id, page=pagination.page, page_size=pagination.page_size
+    )
 
 
 @router.post(
@@ -163,50 +189,91 @@ def list_notice_events(
     response_model=MatchReviewResponse,
     summary="Review a proposed organization match",
     responses={404: {"description": "Notice or link not found"}, 409: {"description": "Match already reviewed"}},
+    dependencies=ReviewAccess,
 )
 def review_match(
+    workspace_id: uuid.UUID,
     notice_id: uuid.UUID,
     link_id: uuid.UUID,
     payload: MatchReviewRequest,
     db: DbSession,
     current_user: CurrentUser,
 ) -> MatchReviewResponse:
-    return service.review_match(db, notice_id, link_id, payload, actor=current_user)
+    return service.review_match(
+        db, workspace_id, notice_id, link_id, payload, actor=current_user
+    )
 
 
-@router.post("/imports/csv/preview", response_model=CsvPreviewResponse, summary="Preview a CSV import")
-def preview_csv(payload: CsvPreviewRequest, db: DbSession) -> CsvPreviewResponse:
-    return service.preview_csv(db, csv_text=payload.csv_text, source_name=payload.source_name, file_name=payload.file_name)
+@router.post(
+    "/imports/csv/preview",
+    response_model=CsvPreviewResponse,
+    summary="Preview a CSV import",
+    dependencies=DataAccess,
+)
+def preview_csv(
+    workspace_id: uuid.UUID, payload: CsvPreviewRequest, db: DbSession
+) -> CsvPreviewResponse:
+    return service.preview_csv(
+        db,
+        workspace_id,
+        csv_text=payload.csv_text,
+        source_name=payload.source_name,
+        file_name=payload.file_name,
+    )
 
 
-@router.post("/imports/csv", response_model=ImportResult, status_code=status.HTTP_201_CREATED, summary="Import a CSV file")
-def import_csv(payload: CsvImportRequest, db: DbSession) -> ImportResult:
+@router.post(
+    "/imports/csv",
+    response_model=ImportResult,
+    status_code=status.HTTP_201_CREATED,
+    summary="Import a CSV file",
+    dependencies=DataAccess,
+)
+def import_csv(
+    workspace_id: uuid.UUID,
+    payload: CsvImportRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> ImportResult:
     return service.import_csv(
         db,
+        workspace_id,
         csv_text=payload.csv_text,
         source_name=payload.source_name,
         source_type=payload.source_type,
         file_name=payload.file_name,
+        actor=current_user,
     )
 
 
 @router.get("/imports", response_model=ImportJobListResponse, summary="List import jobs")
 def list_import_jobs(
+    workspace_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
     job_status: Annotated[ImportJobStatus | None, Query(alias="status")] = None,
     source_name: Annotated[str | None, Query()] = None,
 ) -> ImportJobListResponse:
-    return service.list_import_jobs(db, page=pagination.page, page_size=pagination.page_size, job_status=job_status, source_name=source_name)
+    return service.list_import_jobs(
+        db,
+        workspace_id,
+        page=pagination.page,
+        page_size=pagination.page_size,
+        job_status=job_status,
+        source_name=source_name,
+    )
 
 
 @router.get("/imports/{job_id}", response_model=ImportJobDetail, summary="Import job detail")
-def get_import_job(job_id: uuid.UUID, db: DbSession) -> ImportJobDetail:
-    return service.get_import_job(db, job_id)
+def get_import_job(
+    workspace_id: uuid.UUID, job_id: uuid.UUID, db: DbSession
+) -> ImportJobDetail:
+    return service.get_import_job(db, workspace_id, job_id)
 
 
 @router.get("/imports/{job_id}/errors", response_model=list[ImportIssue], summary="Import job errors")
 def list_import_errors(
+    workspace_id: uuid.UUID,
     job_id: uuid.UUID,
     db: DbSession,
     severity: Annotated[str | None, Query()] = None,
@@ -214,12 +281,12 @@ def list_import_errors(
     from app.models.procurement import ImportSeverity
 
     parsed = ImportSeverity(severity) if severity else None
-    return service.list_import_errors(db, job_id, severity=parsed)
+    return service.list_import_errors(db, workspace_id, job_id, severity=parsed)
 
 
-# organization-linked notices
 @organization_router.get("/{organization_id}/procurement-notices", response_model=NoticeListResponse, summary="Notices linked to an organization")
 def organization_procurement_notices(
+    workspace_id: uuid.UUID,
     organization_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
@@ -229,14 +296,16 @@ def organization_procurement_notices(
     sort: Annotated[Literal["publication_date", "submission_deadline", "first_seen", "updated", "title"], Query()] = "first_seen",
     order: Annotated[Literal["asc", "desc"], Query()] = "desc",
 ) -> NoticeListResponse:
-    from app.models.organization import Organization
-
-    if db.get(Organization, organization_id) is None:
-        from fastapi import HTTPException, status as _st
-
-        raise HTTPException(status_code=_st.HTTP_404_NOT_FOUND, detail="Organization not found")
+    if db.scalar(
+        select(Organization.id).where(
+            Organization.id == organization_id,
+            Organization.workspace_id == workspace_id,
+        )
+    ) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
     return service.list_notices(
         db,
+        workspace_id,
         page=pagination.page,
         page_size=pagination.page_size,
         q=q,

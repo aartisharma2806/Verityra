@@ -26,6 +26,7 @@ PaginationDep = Annotated[Pagination, Depends(pagination_params)]
 
 @router.get("", response_model=EvidenceListResponse, summary="List evidence")
 def list_evidence(
+    workspace_id: uuid.UUID,
     db: DbSession,
     pagination: PaginationDep,
     q: Annotated[str | None, Query()] = None,
@@ -44,6 +45,7 @@ def list_evidence(
         )
     return service.list_evidence(
         db,
+        workspace_id=workspace_id,
         page=pagination.page,
         page_size=pagination.page_size,
         q=q,
@@ -58,10 +60,10 @@ def list_evidence(
 
 
 @router.get("/summary", response_model=EvidenceSummary, summary="Evidence overview statistics")
-def evidence_summary(db: DbSession) -> EvidenceSummary:
-    return service.get_summary(db)
+def evidence_summary(workspace_id: uuid.UUID, db: DbSession) -> EvidenceSummary:
+    return service.get_summary(db, workspace_id)
 
 
 @router.get("/{evidence_id}", response_model=EvidenceDetail, summary="Evidence detail")
-def evidence_detail(evidence_id: str, db: DbSession) -> EvidenceDetail:
-    return service.get_evidence(db, evidence_id)
+def evidence_detail(workspace_id: uuid.UUID, evidence_id: str, db: DbSession) -> EvidenceDetail:
+    return service.get_evidence(db, workspace_id, evidence_id)

@@ -6,11 +6,23 @@ import uuid
 from datetime import date, datetime
 from enum import Enum as PyEnum
 
-from sqlalchemy import CheckConstraint, Date, DateTime, Enum, ForeignKey, Index, String, Text, Uuid, text
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, WorkspaceOwnedMixin
 
 
 class DocumentType(str, PyEnum):
@@ -41,7 +53,7 @@ def _string_enum(enum_cls: type[PyEnum], name: str) -> Enum:
     )
 
 
-class SourceDocument(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class SourceDocument(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """A stored document or filing that evidence can point to.
 
     A URL is stored only when a real source URL exists. Demo and manual entries
@@ -65,16 +77,18 @@ class SourceDocument(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     records: Mapped[list["SourceRecord"]] = relationship(back_populates="source_document")
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_source_documents_id_workspace"),
         CheckConstraint("btrim(title) <> ''", name="ck_source_documents_title_not_blank"),
         CheckConstraint("btrim(source_name) <> ''", name="ck_source_documents_source_name_not_blank"),
         CheckConstraint(
             "url IS NULL OR url LIKE 'http://%' OR url LIKE 'https://%'",
             name="ck_source_documents_url_scheme",
         ),
+        Index("ix_source_documents_workspace_created", "workspace_id", "created_at"),
     )
 
 
-class SourceRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+class SourceRecord(UUIDPrimaryKeyMixin, TimestampMixin, WorkspaceOwnedMixin, Base):
     """A record extracted from a source for one organization.
 
     Provenance fields (source name, source URL, retrieval time, excerpt) stay on
@@ -85,13 +99,11 @@ class SourceRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     source_document_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("source_documents.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -116,10 +128,29 @@ class SourceRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_document: Mapped[SourceDocument | None] = relationship(back_populates="records")
 
     __table_args__ = (
+        UniqueConstraint("id", "workspace_id", name="uq_source_records_id_workspace"),
+        ForeignKeyConstraint(
+            ["organization_id", "workspace_id"],
+            ["organizations.id", "organizations.workspace_id"],
+            ondelete="CASCADE",
+            name="fk_source_records_organization_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["source_document_id", "workspace_id"],
+            ["source_documents.id", "source_documents.workspace_id"],
+            ondelete="SET NULL (source_document_id)",
+            name="fk_source_records_document_workspace",
+        ),
         CheckConstraint("btrim(source_name) <> ''", name="ck_source_records_source_name_not_blank"),
         CheckConstraint(
             "source_url IS NULL OR source_url LIKE 'http://%' OR source_url LIKE 'https://%'",
             name="ck_source_records_source_url_scheme",
         ),
         Index("ix_source_records_organization_created", "organization_id", "created_at"),
+        Index(
+            "ix_source_records_workspace_organization_created",
+            "workspace_id",
+            "organization_id",
+            "created_at",
+        ),
     )
